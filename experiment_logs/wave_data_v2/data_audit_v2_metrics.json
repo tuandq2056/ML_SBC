@@ -1,0 +1,11 @@
+{
+  "n_rl_samples": 180900,
+  "n_thermal_samples": 6505220,
+  "vifs": {
+    "d_sat": 1.002,
+    "d_press": 1.002,
+    "d_recirc": 1.003,
+    "d_water": 1.02,
+    "oat_C": 1.017
+  }
+}

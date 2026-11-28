@@ -45,4 +45,5 @@ smart_buildings/test_scenarios/
 *.npz
 *.parquet
 data_v2_out/
+data_v3_out/
 

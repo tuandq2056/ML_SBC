@@ -179,7 +179,7 @@ def _rollout_episode_v2(sc_path, bldg, sc_key, steps, mode, load_env_fn, create_
 
         obs_next, rew, _, _, _ = env.step(act)
         reg, en, cb = _step_kpis(env)
-        viol_flag = float(reg > 1e-5)
+        viol_flag = float(reg < -1e-5)
         g_ex = np.array([dow_sin, dow_cos, np.clip(d_oat_30m, -3.0, 3.0), viol_flag], dtype=np.float32)
 
         z_l.append(zf); g_l.append(gf); xb_l.append(xb); xe_l.append(xe)
