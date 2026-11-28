@@ -1,6 +1,6 @@
 # Hướng Dẫn & Prompt Cho Gemini: Triển Khai Học Online Lúc Đang Test (Test-Time Adaptation)
 
-Tài liệu này được chuẩn bị riêng để gửi cho trợ lý AI (Gemini) ở nhánh/tài khoản đồng hành. Tài liệu chỉ rõ các file cần đọc, cơ chế vật lý của bài toán, cách trích xuất dữ liệu tự giám sát trong lúc test, và prompt chi tiết để Gemini bắt tay vào code.
+Tài liệu này được chuẩn bị riêng để gửi cho trợ lý AI (Gemini) ở nhánh/tài khoản đồng hành. Tài liệu chỉ rõ các file cần đọc, cơ chế đọc dữ liệu có sẵn trong repo, cách trích xuất dữ liệu tự giám sát trong lúc test, và prompt chi tiết để Gemini bắt tay vào code.
 
 ---
 
@@ -13,7 +13,7 @@ Trước khi viết bất kỳ dòng code nào, Gemini cần đọc và nắm v�
    - *Điểm mấu chốt:* Đọc kỹ hàm `self._learn(observed)` (dòng ~540) và thuật toán `bounded_rls`. Nhận diện cách Daniel Wu và penguin069 ước lượng trực tuyến vector dẫn nhiệt $\theta_t = [c_1, c_2, c_3, c_4]$ và sai số mô hình `self.model_error` sau mỗi bước mà không cần reward.
 2. **[`thermal_residual_net.py`](file:///home/tuanlala/.gemini/antigravity/scratch/smart-buildings-2026/thermal_residual_net.py):**
    - *Tại sao cần đọc:* Chứa kiến trúc mạng `ThermalResidualResNet` (18 đặc trưng Universal v3) và chính sách kết hợp `ThermalAugmentedV3Policy`.
-   - *Điểm mấu chốt:* Xem cách trích xuất vector đặc trưng $x_t \in \mathbb{R}^{18}$ từ `obs` trong `_extract_v3_features()` để tái sử dụng đúng chuẩn lúc test.
+   - *Điểm mấu chốt:* Hàm `_extract_ctx_v3(obs_arr)` đã viết sẵn toàn bộ logic trích xuất 18 đặc trưng từ `obs`.
 3. **[`smooth_physics_foundation.py`](file:///home/tuanlala/.gemini/antigravity/scratch/smart-buildings-2026/smooth_physics_foundation.py):**
    - *Tại sao cần đọc:* Chứa `SmoothEmptyDayConsistentPolicy` (5 vách đá gãy khúc của Base đã được làm mượt liên tục) và bộ bọc `SmoothClimateGatedPolicy` (chuyển pha Sigmoid theo nhiệt độ ngoài trời $10^\circ\text{C}$).
    - *Điểm mấu chốt:* Chính sách học online mới sẽ kế thừa hoặc bọc lấy lớp này để đảm bảo vừa mượt mà vừa an toàn vật lý.
@@ -25,27 +25,69 @@ Trước khi viết bất kỳ dòng code nào, Gemini cần đọc và nắm v�
 
 ---
 
-## 2. Bản Chất Bài Toán & Cơ Chế Trích Xuất Dữ Liệu Lúc Test
+## 2. CÁCH ĐỌC DATA ĐÃ CÓ SẴN TRONG REPO (OFFLINE & ONLINE)
+
+Gemini **không cần tự viết lại** hàm đọc data từ con số 0. Mọi thứ đã có sẵn:
+
+### A. Cách Đọc Data Offline (Để train tiền kỳ hoặc audit):
+Đã có sẵn trong `thermal_residual_net.py`:
+```python
+import pandas as pd
+from pathlib import Path
+from thermal_residual_net import prepare_thermal_v3_features_from_df
+
+# 1. Quét toàn bộ parquet shards Data v3
+th_shards = sorted(Path('.').rglob('thermal_residuals_v3_*shard*.parquet'))
+df_all = pd.concat([pd.read_parquet(p) for p in th_shards], ignore_index=True)
+
+# 2. Trích xuất đúng 18 đặc trưng v3 và nhãn ground truth:
+X_mat, Y_all = prepare_thermal_v3_features_from_df(df_all)
+# X_mat: [N, 18], Y_all: [N, 1] (nhãn rls_err_K)
+```
+
+### B. Cách Đọc Data Online từ `obs` trong lúc Test:
+Đã có sẵn trong `ThermalAugmentedV3Policy` của `thermal_residual_net.py`:
+```python
+# 1. Đọc nhiệt độ các phòng thực tế từ obs:
+observed_temps = self._zone_temperatures(obs_arr)  # [n_zones]
+
+# 2. Đọc nhiệt độ không khí ngoài trời (OAT):
+outside_ahu = np.array([
+    self._temperature(obs_arr, idx, 'outside_air_temperature_sensor', 290.0)
+    for idx in self.outside_obs
+])
+oat_c = float(np.mean(outside_ahu)) - 273.15
+
+# 3. Trích xuất đủ 18 features Universal v3 tại bước t (đã viết sẵn):
+# Gọi self._extract_ctx_v3(obs_arr) -> trả về ma trận [n_zones, 18]
+ctx_v3 = self._extract_ctx_v3(obs_arr)
+
+# 4. Khi bước t+1 đến, nhiệt độ mặt đất thực tế chính là:
+actual_zone_temp_next = self._zone_temperatures(obs_arr_next)
+```
+
+---
+
+## 3. Bản Chất Bài Toán: Học Tự Giám Sát Lúc Test
 
 ### Vấn Đề
 Mô hình Residual RL hoặc Neural Net nếu chỉ huấn luyện Offline trên 6 tòa nhà huấn luyện sẽ gặp hiện tượng **Lệch phân phối (Distribution Shift / OOD)** khi gặp tòa nhà mới (Holdout blind buildings như Minneapolis) hoặc thời tiết dị thường.
 
-### Giải Pháp: Học Tự Giám Sát Online (Test-Time Self-Supervised Adaptation)
-Trong môi trường điều hòa không khí thông minh, chúng ta **KHÔNG CẦN CHỜ REWARD** để học:
+### Cơ Chế Tự Giám Sát Online (Không Cần Chờ Reward)
 1. Tại bước $t$: Policy nhận quan sát $\text{obs}_t$. Mạng neuron dự đoán sai số nhiệt độ $\hat{e}_{t+1}$ hoặc nhiệt độ phòng $\hat{T}_{t+1}$.
 2. Sau khi gửi hành động $a_t$, tại bước $t+1$: Môi trường trả về $\text{obs}_{t+1}$.
-3. Từ $\text{obs}_{t+1}$, ta đo được **chính xác 100% nhiệt độ thực tế của các phòng $T_{t+1}$**!
+3. Từ $\text{obs}_{t+1}$, ta đo được **chính xác 100% nhiệt độ thực tế của các phòng $T_{t+1}$**.
 4. Đây chính là nhãn mặt đất (Ground Truth) $y_t = T_{t+1} - T_{\text{base}}$ tự sinh ra sau mỗi 5 phút!
 5. Lưu $(x_t, y_t)$ vào một bộ nhớ đệm rolling buffer: `self._test_buffer = deque(maxlen=288)` (lưu trượt 24 tiếng gần nhất của chính tòa nhà đang test).
-6. Tinh chỉnh online: Cứ mỗi $K$ bước (ví dụ mỗi $K=12$ bước = 1 tiếng), thực hiện 1 gradient step nhỏ ($\text{lr} = 10^{-5}$) hoặc cập nhật đầu chuyển đổi tuyến tính (Online Ridge/RLS Adapter) trên embedding của mạng.
+6. Tinh chỉnh online: Cứ mỗi $K=12$ bước (1 tiếng), thực hiện 1 gradient step nhỏ ($\text{lr} = 10^{-5}$) trên Adapter tuyến tính nhẹ của mạng.
 
 ### Giới Hạn Nghiêm Ngặt Về Thời Gian & An Toàn
-- **Thời gian tính toán:** Toàn bộ quá trình test kéo dài 8640 bước (30 ngày). Thời gian thực thi trong `get_action(obs)` không được quá 5ms/bước để không bị timeout 9 tiếng trên Kaggle. Do đó: **Tuyệt đối không backprop toàn bộ mạng sâu; chỉ tinh chỉnh 1 lớp adapter nhỏ hoặc dùng Online RLS trên trích xuất đặc trưng.**
-- **Chốt an toàn vật lý (Physical Scaffold):** Nếu sai số online MSE của mạng dự đoán lớn hơn Base RLS, tự động co $\alpha_{\text{nn}} \to 0$ để trả quyền điều khiển về cho Base; nếu nhiệt độ phòng rớt dưới dải tiện nghi, lập tức giật nhiệt độ nước nóng lên 345K.
+- **Thời gian tính toán:** Toàn bộ quá trình test kéo dài 8640 bước (30 ngày). Thời gian thực thi trong `get_action(obs)` không được quá 3ms/bước để không bị timeout 9 tiếng trên Kaggle. **Tuyệt đối không backprop toàn bộ mạng sâu; chỉ tinh chỉnh 1 lớp adapter nhỏ hoặc dùng Online RLS.**
+- **Chốt an toàn vật lý:** Nếu sai số online MSE của mạng dự đoán lớn hơn Base RLS, tự động co $\alpha_{\text{nn}} \to 0$ để trả quyền điều khiển về cho Base; nếu nhiệt độ phòng rớt dưới dải tiện nghi, lập tức giật nhiệt độ nước nóng lên 345K.
 
 ---
 
-## 3. PROMPT HOÀN CHỈNH ĐỂ COPY GỬI CHO GEMINI BÊN KIA
+## 4. PROMPT HOÀN CHỈNH ĐỂ COPY GỬI CHO GEMINI BÊN KIA
 
 Bạn hãy copy toàn bộ khối văn bản dưới đây gửi cho Gemini:
 
@@ -54,13 +96,17 @@ Chào Gemini, bạn là chuyên gia cấp cao về Reinforcement Learning & Đi�
 
 HÃY ĐỌC CÁC FILE SAU TRONG REPOSITORY ĐỂ NẮM BỐI CẢNH:
 - physics_foundation.py (Lõi Base Policy và cơ chế RLS online self._learn)
-- thermal_residual_net.py (Mạng ThermalResidualResNet 18 đặc trưng Universal v3)
+- thermal_residual_net.py (Mạng ThermalResidualResNet 18 đặc trưng Universal v3 và hàm _extract_ctx_v3)
 - smooth_physics_foundation.py (SmoothEmptyDayConsistentPolicy làm mượt 5 vách đá)
 - demo_smooth_controller.py (Vòng lặp rollout mẫu 288 bước)
 - notebooks_meoluoi3/submit_run8_enriched_wave3_inference_only.ipynb (Giao thức Kaggle inference server)
 
 NHIỆM VỤ CỦA BẠN:
 Xây dựng lớp điều khiển `OnlineAdaptiveThermalPolicy` có khả năng HỌC VÀ THÍCH ỨNG TRỰC TIẾP TRONG LÚC ĐANG TEST (Test-Time Online Adaptation) thông qua cơ chế tự giám sát phản hồi nhiệt độ thực tế.
+
+CÁCH ĐỌC DỮ LIỆU ĐÃ CÓ SẴN TRONG REPO:
+- Để trích xuất 18 features Universal v3 từ obs: Gọi hàm `self._extract_ctx_v3(obs_arr)` đã được cài đặt sẵn trong `ThermalAugmentedV3Policy`.
+- Để đọc nhiệt độ thực tế các phòng: Gọi `self._zone_temperatures(obs_arr)`.
 
 YÊU CẦU KỸ THUẬT CHI TIẾT:
 1. Cơ Chế Thu Thập Dữ Liệu Lúc Test (Self-Supervised Label Extraction):
@@ -71,7 +117,7 @@ YÊU CẦU KỸ THUẬT CHI TIẾT:
 
 2. Thuật Toán Thích Ứng Online (Lightweight Online Adaptation):
    - Không được backprop toàn bộ mạng sâu (quá chậm, dễ catastrophic forgetting).
-   - Thiết kế một Adapter nhẹ (Online Thermal Adapter) hoặc cập nhật Recursive Least Squares (RLS) / Ridge Regression trên lớp embedding cuối cùng của ThermalResidualResNet:
+   - Thiết kế một Adapter nhẹ (Online Thermal Adapter) trên lớp embedding cuối cùng của ThermalResidualResNet:
      w_online <- w_online - lr * grad (Loss_Huber(f(x), y))
    - Ngân sách thời gian: Mỗi bước tính toán trong `get_action(obs)` phải hoàn tất trong dưới 3ms trên CPU.
    - Chu kỳ cập nhật: Cứ sau mỗi 12 bước (1 giờ mô phỏng), lấy 1 mini-batch 16 mẫu từ test buffer để cập nhật adapter.
@@ -90,6 +136,6 @@ YÊU CẦU KỸ THUẬT CHI TIẾT:
 
 ---
 
-## 4. File Khung Mẫu Tham Khảo (Template)
+## 5. File Khung Mẫu Tham Khảo (Template)
 
 Đã tạo sẵn file khung mẫu tham khảo [`online_adaptive_policy_template.py`](file:///home/tuanlala/.gemini/antigravity/scratch/smart-buildings-2026/online_adaptation_handoff/online_adaptive_policy_template.py) trong cùng thư mục này để Gemini bên kia có thể tham khảo trực tiếp cấu trúc lớp và cách gắn kết với `SmoothEmptyDayConsistentPolicy`.
