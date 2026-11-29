@@ -24,6 +24,7 @@ Chi tiet ly thuyet, kien truc va quy trinh push file xem tai [`WORKFLOW.md`](WOR
 | **Wave 6b** | **Cross-Weather + BOPTEST Reward + 3-Seed Significance (`Run 8b`):** `48` kich ban (co `minneapolis`) + `3 Seeds` + `EPI=0` Ablation | `run8b_enriched_crossweather_boptest_reward.ipynb` (`meoluoi3`) | Material-Balanced 3-Fold (`[1,7]\|[2,5]\|[4,8]`) | **`-4.8834 ± 0.0005`** *(3 Seeds)* | **`+0.1858 ± 0.0005`** *(`+0.0040` vs S1)* | - | **NeurIPS 3-Seed & Ablations:** `17D Orig30` (`-4.8874`) > `CW48` (`-4.8970`); `45.66%` buoc tiet kiem 0 lo comfort; tat `EPI` giam gain `16.6%` & tang lo duoi `39.1%` |
 | **Wave 7a** | **`LOOCV-6` Alpha Sweep + 5-Day RL (`Run 9a`):** `alpha_nn=1.0` (`pilot12`) + `1440` steps replay (`129,060` trans.) + `tau=0.7/0.8` | `run9a_loocv6_alpha_sweep_5day_rl.ipynb` (`meoluoi3`) | 6-Fold LOOCV (`5/6` bldgs/fold) | **`-4.8948`** *(`tau80`)* / `-4.8948` *(`tau70`)* | **`+0.1744`** *(`+0.0087` vs S1 `-4.9035`)* | - | **Khong dung submit:** `pilot12` thien vi `fairbanks/atlanta` -> chon `alpha=1.0` lam 18 kich ban con lai tut `-0.0393`; Stage 2 van giu `17/13/0` |
 | **Wave 7b** | **Tau Sweep + Climate-Gated 4D + 30-Day Eval (`Run 9b`):** `tau=0.6/0.7/0.8` WaterOnly + `OAT<=10°C` 4D + **`8,640`-step 30-Day Eval** | `run9b_climate_gated_and_30day_eval.ipynb` (`meoluoi3`) | Material-Balanced 3-Fold (`[1,7]\|[2,5]\|[4,8]`) | **`-4.8778`** *(`wateronly_tau60`)* | **`+0.1914`** *(**`+0.0096`** vs S1 `-4.8874`)* | *(Winner moi - San sang submit)* | **Ky luc moi toan team:** `17/13/0` (`0` thua), bac bo `climate_4d` (`8/19/3`, `-0.0107`), thang **6/6 toa** tren `8,640` buoc (30 ngay, `0.005347`) |
+| **Wave 10b** | **Smooth Base + Causal `31D` Parameter-Space AWR (`Run 10b`, Data v3):** Fast-Attack/Smooth-Decay Water + Comfort-Guarded `4D` Param-AWR (`2016` steps) | `run_smooth_base_parameter_awr_v3.ipynb` | Material-Balanced 3-Fold (`[1,7]\|[2,5]\|[4,8]`) | **`-4.9389`** *(864s)* / **`-12.6006`** *(2016s)* | **`+0.1303`** *(864s)* / **`+0.1417`** *(2016s vs `-12.7423`)* | - | **Param-AWR thang Smooth Base `27/30` kich ban:** Thang `5/6` toa (`Fairbanks +0.6512`, `B8 +0.4480`, `B2 +0.4339`); phat hien `Singapore -0.1125` do ramp lam mat som |
 
 ---
 
@@ -201,6 +202,24 @@ Chi tiet ly thuyet, kien truc va quy trinh push file xem tai [`WORKFLOW.md`](WOR
   1. **Tau Sweep (Water-Only):** **`wateronly_tau60`** (`tau=0.6, beta=2.0`) dat **`-4.877814`** (**`+0.191408`** vs Base, **`+0.009569`** vs S1 `-4.887383`, **`17/13/0`**, `worst = 0.0000`) — **Ky luc OOF moi toan team** (vuot `Run 8a` `-4.878238` nho Stage 2 `+0.000236`, Stage 1 `+0.000168`, `tau=0.6` `+0.000020`). `tau=0.70` (`-4.877834`) va `tau=0.80` (`-4.877842`) gan nhu bat bien (`24/30` kich ban trung khit).
   2. **Bac bo `climate_adaptive_4d` (`OAT <= 10°C`):** Dat `-4.879646` (`8/19/3`, `worst = -0.010690` o `B8/fairbanks_8`, Fold 1 fallback ve Identity `0.0`).
   3. **Kiem chung 30 ngay (`8,640` buoc x `6` toa nha, `run9b_official_30day_8640_eval.csv`):** `wateronly_tau60` **thang 6/6 toa** truoc ca Base lan Stage 1 (Mean Total: Base `-46.6767` -> S1 `-46.2859` -> **W3 `-46.1964`**, `lb_mae = 0.005347`). Stage 2 nang ty trong dong gop tu `6.9%` (3 ngay) len **`18.6%`** (30 ngay), cuu nguoc `B1/atlanta_2` (`+0.2224` vs S1).
+
+---
+
+### Wave 10b: Smooth Base Physics & Causal 31D Parameter-Space AWR (`run_smooth_base_parameter_awr_v3.ipynb`, `2026-11-29`)
+- **Nguoi chay / Moi truong:** `dphong` — Kaggle GPU (`SEED = 42`, Material-Balanced 3-Fold `[1,7]|[2,5]|[4,8]`, Dataset `data_v3`, `30/30` kich ban x `2016` steps = 7 ngay).
+- **Thu muc log:** `experiment_logs/wave_10b_smooth_base_param_awr/` (`oof_run10b_summary.csv`, `run10b_smooth_base_results.csv`, `run10b_submission_metadata.json`, `run10b_smooth_base_report.png`).
+- **Sua loi & Kien truc chinh (`smooth_physics_foundation.py`):**
+  1. Khu cap nhat kep RLS (`_learned_step`), tach kiem tra phanh an toan khong tac dung phu (`_raw_comfort_low_high`), giu `recovery_steps = 1.0` trong gio lam viec va chuyen tiep standby muot 30 phut sau `empty_confirm_hours`.
+  2. Thay khoa nuoc nong 72h cung bang **Fast-Attack / Smooth-Decay theo khi hau** (bom tuc thoi `345K` khi co tai suoi/interlock, giu am 72h o khi hau dong bang va ha muot ve `310K` sau 1h ranh o troi am).
+  3. **Causal `31D` `ParameterActorNet` (`Zero-Init Identity`):** Du doan do lech chuan hoa `[-1, 1]^4` cho `[precondition_hours, empty_confirm_hours, comfort_margin, water_target]` voi mat na kich thich tung truc (`axis_mask`) va rao chan tien nghi (`R_cmf`).
+- **Ket qua chi tiet OOF 30 kich ban (`2016` steps / quy chieu `864` steps):**
+  - `Base (EmptyDayConsistentPolicy)`: `864s = -5.0692` | `2016s = -12.7423`
+  - `Smooth Base (Physics Only, 0 NN params)`: `864s = -4.9580` (**`+0.1112`**) | `2016s = -12.6407` (**`+0.1016`**, `comfort_regret = -0.7189`)
+  - **`Smooth Base + Param-AWR (OOF)` *(Winner Run 10b)***: `864s = -4.9389` (**`+0.1303` vs Base**) | `2016s = -12.6006` (**`+0.1417` vs Base**, **`+0.0401` vs Smooth Base**, **thang Smooth Base tren `27/30` kich ban**, giam phat comfort xuong **`-0.6640`** va cai thien worst-case tu `-0.2051 -> -0.1615`).
+  - `Stage 1 (v3_18f) + Smooth + Param-AWR` *(chua co-adapt)*: `864s = -5.0129` | `2016s = -12.6632` (`+0.0791` vs Base).
+- **Phan tich theo Toa nha & Khi hau (`2016s` Gain cua `Smooth + Param-AWR` vs Base):**
+  - **Thang `5/6` toa nha:** `B8 (+0.4480)`, `B2 (+0.4339)`, `B4 (+0.0273)`, `B7 (+0.0150)`, `B1 (+0.0056)`; chi giam nhe o `B5 (-0.0796)`. Kich ban thang lon nhat: `B8/fairbanks_8 (+1.8209)`, `B2/fairbanks_2 (+1.7670)`, `B8/phoenix_4 (+0.6131)`, `B2/denver_8 (+0.5511)`, `B4/denver_2 (+0.4060)`, `B1/fairbanks_1 (+0.2841)`.
+  - **Phan hoa khi hau & Insight nghien cuu quan trong:** Thang rat manh o khi hau lanh/chuyen mua (`Fairbanks +0.6512`, `Denver +0.1380`, `Phoenix +0.0635`), nhung giam nhe o nhiet doi `Singapore (-0.1125)` do cong thuc `base_precond = clip(1.25 - OAT/16, 0.85, 2.35)` rut ngan thoi gian **lam mat som (pre-cooling)** luc `OAT = 30°C` xuong `0.85h` kem `recovery_steps = 2.0`. Ngoai ra, ghep thang Stage 1 (train tren quy dao `EmptyDay` cung) vao `Smooth Base` ma khong co-adapt replay lam lech nhe diem dat sang som.
 
 ---
 

@@ -1,0 +1,5 @@
+variant,mean_2016,gain_vs_base_2016,scenario_wins_of_30,worst_scenario_delta,mean_comfort_regret
+Base (EmptyDayConsistentPolicy),-12.7423,0.0,-,0.0,
+Smooth Base (Physics Only),-12.6407,0.1016,11/30,-0.2051,-0.7189
+Smooth Base + Param-AWR (OOF),-12.6006,0.1417,15/30,-0.1615,-0.664
+Stage 1 (v3_18f) + Smooth + Param-AWR (OOF),-12.6632,0.0791,8/30,-0.3739,-0.7624
