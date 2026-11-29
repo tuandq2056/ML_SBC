@@ -22,6 +22,8 @@ Chi tiet ly thuyet, kien truc va quy trinh push file xem tai [`WORKFLOW.md`](WOR
 | **Wave 5** | **Co-Adapted Wave 3 (`Run 7b`):** Stage-1 Replay + `Δr` (`Full4D` vs `WaterOnly`) + **6-Day Eval (`1728` steps)** | `run7b_overnight_true_wave3_coadapt.ipynb` (`meoluoi3`) | Material-Balanced 3-Fold (`[1,7]\|[2,5]\|[4,8]`) | **`-4.9080`** *(`Full4D`)* / `-4.9090` *(`Water`)* | **`+0.1613`** *(`+0.0013` vs S1)* | - | **Monotonic & 6-Day Durable:** `WaterOnly` thang `17/30` hoa `13/30` thua **`0/30`**; dai han `1728` steps thang S1 o **ca `6/6` toa** |
 | **Wave 6a** | **Enriched v2 `LOOCV-6` + Unpinned Water Spline (`Run 8a`):** `17D` S1 (`2016` steps) + `ChannelAwareSplineWarp` + Demand Shield | `run8a_enriched_loocv6_wave3.ipynb` (`meoluoi3`) | 6-Fold LOOCV (`5/6` bldgs/fold) | **`-4.8782`** *(`WaterOnly`)* / `-4.8811` *(`Full4D`)* | **`+0.1910`** *(**`+0.0093`** vs S1 `-4.8876`)* | *(San sang submit)* | **Ky luc moi toan team:** `17D` S1 dat `-4.8876`, Stage 2 `WaterOnly` tang **35.7x** `Run 7b`, thang **`17/30` hoa `13/30` thua `0/30`**, 7 ngay tang `+0.0128/864st` |
 | **Wave 6b** | **Cross-Weather + BOPTEST Reward + 3-Seed Significance (`Run 8b`):** `48` kich ban (co `minneapolis`) + `3 Seeds` + `EPI=0` Ablation | `run8b_enriched_crossweather_boptest_reward.ipynb` (`meoluoi3`) | Material-Balanced 3-Fold (`[1,7]\|[2,5]\|[4,8]`) | **`-4.8834 ± 0.0005`** *(3 Seeds)* | **`+0.1858 ± 0.0005`** *(`+0.0040` vs S1)* | - | **NeurIPS 3-Seed & Ablations:** `17D Orig30` (`-4.8874`) > `CW48` (`-4.8970`); `45.66%` buoc tiet kiem 0 lo comfort; tat `EPI` giam gain `16.6%` & tang lo duoi `39.1%` |
+| **Wave 7a** | **`LOOCV-6` Alpha Sweep + 5-Day RL (`Run 9a`):** `alpha_nn=1.0` (`pilot12`) + `1440` steps replay (`129,060` trans.) + `tau=0.7/0.8` | `run9a_loocv6_alpha_sweep_5day_rl.ipynb` (`meoluoi3`) | 6-Fold LOOCV (`5/6` bldgs/fold) | **`-4.8948`** *(`tau80`)* / `-4.8948` *(`tau70`)* | **`+0.1744`** *(`+0.0087` vs S1 `-4.9035`)* | - | **Khong dung submit:** `pilot12` thien vi `fairbanks/atlanta` -> chon `alpha=1.0` lam 18 kich ban con lai tut `-0.0393`; Stage 2 van giu `17/13/0` |
+| **Wave 7b** | **Tau Sweep + Climate-Gated 4D + 30-Day Eval (`Run 9b`):** `tau=0.6/0.7/0.8` WaterOnly + `OAT<=10°C` 4D + **`8,640`-step 30-Day Eval** | `run9b_climate_gated_and_30day_eval.ipynb` (`meoluoi3`) | Material-Balanced 3-Fold (`[1,7]\|[2,5]\|[4,8]`) | **`-4.8778`** *(`wateronly_tau60`)* | **`+0.1914`** *(**`+0.0096`** vs S1 `-4.8874`)* | *(Winner moi - San sang submit)* | **Ky luc moi toan team:** `17/13/0` (`0` thua), bac bo `climate_4d` (`8/19/3`, `-0.0107`), thang **6/6 toa** tren `8,640` buoc (30 ngay, `0.005347`) |
 
 ---
 
@@ -180,6 +182,25 @@ Chi tiet ly thuyet, kien truc va quy trinh push file xem tai [`WORKFLOW.md`](WOR
   2. **Phan ra BOPTEST (`123,552` transitions):** **`45.66%`** buoc tham do tiet kiem chi phi nang luong ma **khong tang vi pham comfort (`ΔComfort <= 0`)**; `std(ΔCarbon) = 0.0768` cao gap `2.57x` `std(ΔEnergy) = 0.0299`.
   3. **Bang 3-Seed NeurIPS (`Seeds 42, 123, 2026`, `boptest_guarded`):** OOF **`-4.883407 ± 0.000532`** (`+0.185815 ± 0.000532` vs Base, **`+0.003975 ± 0.000532`** vs S1 — duong ca `3/3` seed).
   4. **Ablation `EPI_PENALTY` (`Seed 42`):** Tat phạt bat dinh (`0.50 -> 0.00`) lam giam gain tren S1 **`16.6%`** (`+0.003400 -> +0.002836`) va tang lo kich ban te nhat **`39.1%`** (`-0.011863 -> -0.016496`).
+
+---
+
+### Wave 7a: LOOCV-6 Alpha Sweep + 5-Day RL (`run9a_loocv6_alpha_sweep_5day_rl.ipynb`, `2026-11-29`)
+- **Nguoi chay / Moi truong:** `meoluoi3` (`@brea_d`) — Kaggle GPU T4 x2 (`6.35h` wall-clock, `6-Fold LOOCV`, `30/30` kich ban).
+- **Thu muc log:** `experiment_logs/wave_7a_loocv6_alpha_sweep/` (`run9a_summary.csv`, `run9a_stage1_17d_alpha_sweep.csv`, `oof_stage2_iql_warp.csv`, `stage1_config.json`, `stage2_config.json`, ...).
+- **Ket qua & Chan doan:**
+  1. **Alpha Sweep (`pilot12`):** Tren 12 kich ban mau (`6 fairbanks + 6 atlanta`), `alpha_nn = 1.00` dat `-5.934168` (`+0.019078` so voi `0.50`), nhung tren **18 kich ban con lai lai tut `-0.039308`** (`phoenix -0.0659`, `denver -0.0311`, `atlanta -0.0224`, `singapore -0.0209`). Do do Stage 1 30 kich ban rot tu `-4.887551` xuong **`-4.903504`**.
+  2. **5-Day RL (`129,060` transitions, `3500` iters):** `loocv6_5day_water_tau80` dat **`-4.894794`** (`+0.174428` vs Base, `+0.008710` vs S1, **`17/13/0`**), `loocv6_5day_water_tau70` dat `-4.894795` (`17/13/0`). Khong dung de submit vi nen Stage 1 `alpha=1.0` bi lech khi hau.
+
+---
+
+### Wave 7b: Tau Sweep + Climate-Gated 4D + Official 30-Day Eval (`run9b_climate_gated_and_30day_eval.ipynb`, `2026-11-29`)
+- **Nguoi chay / Moi truong:** `meoluoi3` (`@brea_d`) — Kaggle GPU T4 x2 (`4.68h` wall-clock, Material-Balanced 3-Fold `[1,7]|[2,5]|[4,8]`, `alpha_nn=0.50`).
+- **Thu muc log:** `experiment_logs/wave_7b_climate_gated_30day/` (`run9b_tau_and_climate_summary.csv`, `run9b_official_30day_8640_eval.csv`, `oof_stage2_iql_warp.csv`, `stage1_config.json`, `stage2_config.json`, ...).
+- **Ket qua & Insight chinh:**
+  1. **Tau Sweep (Water-Only):** **`wateronly_tau60`** (`tau=0.6, beta=2.0`) dat **`-4.877814`** (**`+0.191408`** vs Base, **`+0.009569`** vs S1 `-4.887383`, **`17/13/0`**, `worst = 0.0000`) — **Ky luc OOF moi toan team** (vuot `Run 8a` `-4.878238` nho Stage 2 `+0.000236`, Stage 1 `+0.000168`, `tau=0.6` `+0.000020`). `tau=0.70` (`-4.877834`) va `tau=0.80` (`-4.877842`) gan nhu bat bien (`24/30` kich ban trung khit).
+  2. **Bac bo `climate_adaptive_4d` (`OAT <= 10°C`):** Dat `-4.879646` (`8/19/3`, `worst = -0.010690` o `B8/fairbanks_8`, Fold 1 fallback ve Identity `0.0`).
+  3. **Kiem chung 30 ngay (`8,640` buoc x `6` toa nha, `run9b_official_30day_8640_eval.csv`):** `wateronly_tau60` **thang 6/6 toa** truoc ca Base lan Stage 1 (Mean Total: Base `-46.6767` -> S1 `-46.2859` -> **W3 `-46.1964`**, `lb_mae = 0.005347`). Stage 2 nang ty trong dong gop tu `6.9%` (3 ngay) len **`18.6%`** (30 ngay), cuu nguoc `B1/atlanta_2` (`+0.2224` vs S1).
 
 ---
 
