@@ -1,0 +1,40 @@
+{
+  "winner_2016s_30scenarios": "arm5_nextgen_sym_precool",
+  "winner_8640s_30days": "arm5_nextgen_sym_precool",
+  "mean_2016_by_arm": {
+    "arm0_old_base": -12.74233,
+    "arm1_air_econ_vac": -12.66523,
+    "arm2_hyd_water_pump": -12.66193,
+    "arm3_arx2_smooth_ref": -12.34843,
+    "arm4_nextgen_eb_coast": -12.29196,
+    "arm5_nextgen_sym_precool": -12.28305
+  },
+  "mean_864_by_arm": {
+    "arm0_old_base": -5.06922,
+    "arm1_air_econ_vac": -5.03421,
+    "arm2_hyd_water_pump": -5.03396,
+    "arm3_arx2_smooth_ref": -4.76383,
+    "arm4_nextgen_eb_coast": -4.73449,
+    "arm5_nextgen_sym_precool": -4.72864
+  },
+  "est_lb_mae_7day_30scenarios": {
+    "arm0_old_base": 0.006321,
+    "arm1_air_econ_vac": 0.006282,
+    "arm2_hyd_water_pump": 0.006281,
+    "arm3_arx2_smooth_ref": 0.006125,
+    "arm4_nextgen_eb_coast": 0.006097,
+    "arm5_nextgen_sym_precool": 0.006093
+  },
+  "mean_30day_8640_by_arm": {
+    "arm0_old_base": -73.95475,
+    "arm3_arx2_smooth_ref": -72.33884,
+    "arm4_nextgen_eb_coast": -72.07133,
+    "arm5_nextgen_sym_precool": -72.05192
+  },
+  "est_lb_mae_30day_6scenarios": {
+    "arm0_old_base": 0.00856,
+    "arm3_arx2_smooth_ref": 0.008373,
+    "arm4_nextgen_eb_coast": 0.008342,
+    "arm5_nextgen_sym_precool": 0.008339
+  }
+}

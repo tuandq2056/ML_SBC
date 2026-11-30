@@ -25,6 +25,7 @@ Chi tiet ly thuyet, kien truc va quy trinh push file xem tai [`WORKFLOW.md`](WOR
 | **Wave 7a** | **`LOOCV-6` Alpha Sweep + 5-Day RL (`Run 9a`):** `alpha_nn=1.0` (`pilot12`) + `1440` steps replay (`129,060` trans.) + `tau=0.7/0.8` | `run9a_loocv6_alpha_sweep_5day_rl.ipynb` (`meoluoi3`) | 6-Fold LOOCV (`5/6` bldgs/fold) | **`-4.8948`** *(`tau80`)* / `-4.8948` *(`tau70`)* | **`+0.1744`** *(`+0.0087` vs S1 `-4.9035`)* | - | **Khong dung submit:** `pilot12` thien vi `fairbanks/atlanta` -> chon `alpha=1.0` lam 18 kich ban con lai tut `-0.0393`; Stage 2 van giu `17/13/0` |
 | **Wave 7b** | **Tau Sweep + Climate-Gated 4D + 30-Day Eval (`Run 9b`):** `tau=0.6/0.7/0.8` WaterOnly + `OAT<=10°C` 4D + **`8,640`-step 30-Day Eval** | `run9b_climate_gated_and_30day_eval.ipynb` (`meoluoi3`) | Material-Balanced 3-Fold (`[1,7]\|[2,5]\|[4,8]`) | **`-4.8778`** *(`wateronly_tau60`)* | **`+0.1914`** *(**`+0.0096`** vs S1 `-4.8874`)* | *(Winner moi - San sang submit)* | **Ky luc moi toan team:** `17/13/0` (`0` thua), bac bo `climate_4d` (`8/19/3`, `-0.0107`), thang **6/6 toa** tren `8,640` buoc (30 ngay, `0.005347`) |
 | **Wave 10b** | **Smooth Base + Causal `31D` Parameter-Space AWR (`Run 10b`, Data v3):** Fast-Attack/Smooth-Decay Water + Comfort-Guarded `4D` Param-AWR (`2016` steps) | `run_smooth_base_parameter_awr_v3.ipynb` | Material-Balanced 3-Fold (`[1,7]\|[2,5]\|[4,8]`) | **`-4.9389`** *(864s)* / **`-12.6006`** *(2016s)* | **`+0.1303`** *(864s)* / **`+0.1417`** *(2016s vs `-12.7423`)* | - | **Param-AWR thang Smooth Base `27/30` kich ban:** Thang `5/6` toa (`Fairbanks +0.6512`, `B8 +0.4480`, `B2 +0.4339`); phat hien `Singapore -0.1125` do ramp lam mat som |
+| **NextGen Base** | **6-Arm Analytical Physics Base (`arm0..arm5`, Zero NN / Zero Exploit):** `2R2C` ARX + `91`-pt Econ + Inverse-Coil Water + **Energy-Balanced Free-Coast (`arm4`)** + **Symmetric Smoothstep Pre-Cool (`arm5`)** | `nextgen_physics_base.py` / `submit_nextgen_base_inference_only.ipynb` | Full 30 Scen (`2016s`) + 6 Scen (`8640s` 30-Day) | **`-4.7286`** *(864s)* / **`-12.2830`** *(2016s)* | **`+0.3406`** *(864s)* / **`+0.4593`** *(2016s)* / **`+1.9028`** *(30d)* | *(San sang submit)* | **Ky luc tuyet doi moi (`arm5_nextgen_sym_precool`):** Vuot xa `Wave 7b` (`+0.3406` vs `+0.1914`), thang loi `0.00982` (`arm3`) tren **`27/30` kich ban (7d)** va **`6/6` toa nha o chu ky 30 ngay (`8640s`, `Est. LB MAE = 0.008339`)** |
 
 ---
 
@@ -220,6 +221,24 @@ Chi tiet ly thuyet, kien truc va quy trinh push file xem tai [`WORKFLOW.md`](WOR
 - **Phan tich theo Toa nha & Khi hau (`2016s` Gain cua `Smooth + Param-AWR` vs Base):**
   - **Thang `5/6` toa nha:** `B8 (+0.4480)`, `B2 (+0.4339)`, `B4 (+0.0273)`, `B7 (+0.0150)`, `B1 (+0.0056)`; chi giam nhe o `B5 (-0.0796)`. Kich ban thang lon nhat: `B8/fairbanks_8 (+1.8209)`, `B2/fairbanks_2 (+1.7670)`, `B8/phoenix_4 (+0.6131)`, `B2/denver_8 (+0.5511)`, `B4/denver_2 (+0.4060)`, `B1/fairbanks_1 (+0.2841)`.
   - **Phan hoa khi hau & Insight nghien cuu quan trong:** Thang rat manh o khi hau lanh/chuyen mua (`Fairbanks +0.6512`, `Denver +0.1380`, `Phoenix +0.0635`), nhung giam nhe o nhiet doi `Singapore (-0.1125)` do cong thuc `base_precond = clip(1.25 - OAT/16, 0.85, 2.35)` rut ngan thoi gian **lam mat som (pre-cooling)** luc `OAT = 30°C` xuong `0.85h` kem `recovery_steps = 2.0`. Ngoai ra, ghep thang Stage 1 (train tren quy dao `EmptyDay` cung) vao `Smooth Base` ma khong co-adapt replay lam lech nhe diem dat sang som.
+
+---
+
+### NextGen Base: 6-Arm Analytical Physics Ablation & 30-Day Energy-Balanced Validation (`nextgen_physics_base.py`, `2026-11-30`)
+- **Nguoi chay / Moi truong:** `dphong` — Local AMD Ryzen 9 8945HS (`12` CPU workers, CPython `3.12.16`, `numpy 2.0.2`, `numba 0.60.0`, `Boiler energy_balance=True`, `0` tham so NN, loai bo 100% exploit xung `350K <-> 310K`).
+- **Thu muc log:** `experiment_logs/wave_nextgen_base_ablation/` (`nextgen_ablation_summary.csv`, `nextgen_30scenarios_2016s.csv`, `nextgen_30day_8640s.csv`, `best_nextgen_config.json`, `nextgen_base_ablation_report.png`).
+- **Ket qua Stage 1 — Full 30 Kich ban x `2,016` steps (7 ngay) & quy chieu `864` steps:**
+  - `arm0_old_base` (`EmptyDayConsistentPolicy`): `864s = -5.0692` | `2016s = -12.7423` | `Tank = 338.54 K`
+  - `arm1_air_econ_vac` (`0.5K` SAT + 7-pt Economizer + `0.04K` margin + `0.5h` vacancy): `864s = -5.0342` (`+0.0350`) | `2016s = -12.6652` (`+0.0771`, thang `21/30`)
+  - `arm2_hyd_water_pump` (Inverse-VAV coil water `320K` floor + `1.001x` `float32` pump reset): `864s = -5.0340` (`+0.0353`) | `2016s = -12.6619` (`+0.0804`, thang `22/30`)
+  - `arm3_arx2_smooth_ref` (`2R2C` ARX observer + `ForecastHeatGuard` + `Smoothstep` heating — loi sach `0.00982`): `864s = -4.7638` (`+0.3054`) | `2016s = -12.3484` (`+0.3939`, `Tank = 335.42 K`)
+  - **`arm4_nextgen_eb_coast` *(De xuat Moi A — Zero-Burner `310K` Free-Coasting + `30 K/h` Cold-Morning Precharge)***: `864s = -4.7345` (**`+0.3347`**) | `2016s = -12.2920` (**`+0.4504` vs Old Base**, **`+0.0565` vs `arm3`**, ha `Tank` xuong **`326.27 K`** & giam `Carbon` `27.816 -> 27.486`).
+  - **`arm5_nextgen_sym_precool` *(De xuat Moi B — Winner toan dien: Arm 4 + Symmetric Smoothstep Pre-Cooling)***: `864s = -4.7286` (**`+0.3406` vs Old Base**, cao gap `1.78x` ky luc RL `Wave 7b` `+0.1914`) | `2016s = -12.2830` (**`+0.4593` vs Old Base**, **`+0.0654` vs `arm3`**, **thang `26/30` vs Old Base & `27/30` vs `arm3`**, dat `Comfort Regret` tot nhat bang `-0.4502` va dung so 1 tren ca **`6/6` toa nha & `5/5` vung khi hau**).
+- **Ket qua Stage 2 — Kiem chung Chu ky Thi That 30 Ngay (`8,640` steps x 6 Toa nha x 5 Khi hau):**
+  - `arm0_old_base`: Mean Total = `-73.9547` (`Est. LB MAE = 0.008560`, `Tank = 334.85 K`)
+  - `arm3_arx2_smooth_ref` (`0.00982` Core): Mean Total = `-72.3388` (`+1.6159` vs Old Base, `Est. LB MAE = 0.008373`, `Tank = 335.38 K`)
+  - `arm4_nextgen_eb_coast`: Mean Total = `-72.0713` (`+1.8834` vs Old Base, **`+0.2675` vs `arm3`**, `Est. LB MAE = 0.008342`, `Tank = 319.24 K`)
+  - **`arm5_nextgen_sym_precool` *(Winner Submit)***: Mean Total = **`-72.0519`** (**`+1.9028` vs Old Base**, **`+0.2869` vs `arm3`**, **`Est. LB MAE = 0.008339`**) — **thang tuyet doi `arm3` tren ca `6/6` toa nha o chu ky 30 ngay (`0` hoa, `0` thua):** `B8/fairbanks_8 (+0.7742)`, `B2/fairbanks_2 (+0.4471)`, `B1/atlanta_2 (+0.2836)`, `B4/denver_2 (+0.1254)`, `B5/singapore_4 (+0.0568)`, `B7/phoenix_3 (+0.0345)`.
 
 ---
 
