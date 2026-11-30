@@ -21,7 +21,7 @@ import math
 from collections import deque
 import numpy as np
 
-from physics_foundation import DeepFastRecoveryPolicy, EmptyDayConsistentPolicy, WarmStandbyPolicy
+from physics_foundation import DeepFastRecoveryPolicy, EmptyDayConsistentPolicy, WarmStandbyPolicy, bounded_rls
 
 
 class FineSupplySearchMixin:
@@ -890,6 +890,238 @@ class NextGenSymmetricPhysicsPolicy(NextGenEnergyBalancedBasePolicy):
         return low, res_high, mode
 
 
+class _SolarOccCausalObserver(_ReferenceCausalObserver):
+    """Gated 8-feature causal RLS observer adding diurnal solar (hod_sin/cos) & occupancy gain.
+
+    Maintains the uncontaminated 5-feature RLS in parallel and activates the 8-feature
+    solar/occupancy drift strictly per-zone when causal pre-fit error improves by >= 3%.
+    """
+
+    name = 'solar_occ_causal_observer'
+    EXO_GATE_STEPS = 24
+    EXO_ERROR_RATIO = 0.97
+
+    def reset(self):
+        super().reset()
+        self._obs_steps = 0
+        self._theta9 = np.zeros((self.n_zones, 9), dtype=float)
+        self._theta9[:, :5] = self.theta[:, :5]
+        # [5]=hod_sin, [6]=hod_cos, [7]=occ_norm start at 0.0 (exact Zero-Init Identity)
+        self._theta9[:, 8] = self.theta[:, 5]
+        prior9 = np.array([0.12, 0.20, 0.15, 0.15, 0.16, 0.04, 0.04, 0.06, 0.80], dtype=float)
+        self._cov9 = np.repeat(np.diag(prior9)[None, :, :], self.n_zones, axis=0)
+        self._res9 = np.zeros(self.n_zones, dtype=float)
+        self._err9 = np.full(self.n_zones, 0.08, dtype=float)
+        self._exo_gate = np.zeros(self.n_zones, dtype=bool)
+        self._cur_exo = (0.0, 1.0, 0.0)
+        self._prev_exo = (0.0, 1.0, 0.0)
+
+    def _features8(self, temperature, outside, mode, slow, exo):
+        base5 = self._features(temperature, outside, mode, slow)
+        hs, hc, occ_n = exo
+        return np.column_stack((
+            base5,
+            np.full(self.n_zones, hs, dtype=float),
+            np.full(self.n_zones, hc, dtype=float),
+            np.full(self.n_zones, occ_n, dtype=float),
+        ))
+
+    def _free_drift(self, temperature, outside, mode):
+        base_drift = super()._free_drift(temperature, outside, mode)
+        if not np.any(self._exo_gate):
+            return base_drift
+        feats8 = self._features8(temperature, outside, mode, self.slow_temperature, self._cur_exo)
+        exo_drift = np.clip(np.einsum('ij,ij->i', self._theta9[:, :8], feats8) + self._res9, -5.0, 5.0)
+        return np.where(self._exo_gate, exo_drift, base_drift)
+
+    def _learn(self, observed):
+        delay = int(self.parameters['observation_delay'])
+        old = self.previous_observed
+        has_valid_hist = (old is not None) and (len(self.history) > delay)
+        applied = list(self.history)[-(delay + 1)] if has_valid_hist else None
+
+        # 1. Run standard 5-feature reference RLS first (updates self.theta, self.residual, self.model_error)
+        super()._learn(observed)
+        err5 = self.model_error.copy()
+
+        if not has_valid_hist:
+            return
+
+        self._obs_steps += 1
+        feats8 = self._features8(old, applied['outside'], applied['mode'], applied['slow'], self._prev_exo)
+        drift9 = np.einsum('ij,ij->i', self._theta9[:, :8], feats8) + self._res9
+        gain9 = self._theta9[:, 8] / 1000.0
+        pred9 = (old + drift9 + gain9 * (applied['conductance'] * applied['supply'] + applied['reheat'])) / (
+            1.0 + gain9 * applied['conductance']
+        )
+        step_err9 = np.where(np.isfinite(observed - pred9), np.minimum(np.abs(observed - pred9), 2.0), 2.0)
+        prev_err9 = self._err9.copy()
+
+        power = (applied['conductance'] * (applied['supply'] - observed) + applied['reheat']) / 1000.0
+        x9 = np.column_stack((feats8, power))
+        delta = observed - old
+        valid = np.isfinite(x9).all(axis=1) & np.isfinite(delta) & (np.abs(delta) <= 3.0)
+
+        lower = np.broadcast_to(
+            np.array([-2.0, 0.0, 0.0, 0.0, 0.0, -0.35, -0.35, 0.0, 0.0], dtype=float),
+            self._theta9.shape,
+        ).copy()
+        upper = np.broadcast_to(
+            np.array([2.0, 5.0, 2.0, 2.0, 2.0, 0.35, 0.35, 0.80, 1.0], dtype=float),
+            self._theta9.shape,
+        ).copy()
+        lower[:, 8] = 0.5 * self._thermal_prior
+        upper[:, 8] = 1.5 * self._thermal_prior
+
+        if np.any(valid):
+            fit9, cov9 = bounded_rls(
+                self._theta9[valid],
+                self._cov9[valid],
+                x9[valid],
+                delta[valid] - self._res9[valid],
+                lower[valid],
+                upper[valid],
+                float(self.parameters['forgetting_factor']),
+            )
+            self._theta9[valid], self._cov9[valid] = fit9, cov9
+
+        rem9 = np.clip(delta - np.einsum('ni,ni->n', self._theta9, x9), -5.0, 5.0)
+        rate = float(self.parameters['disturbance_rate'])
+        self._res9 = np.clip((1.0 - rate) * self._res9 + rate * rem9, -5.0, 5.0)
+        self._err9 = 0.94 * prev_err9 + 0.06 * step_err9
+
+        self._exo_gate = (
+            (self._obs_steps >= self.EXO_GATE_STEPS)
+            & np.isfinite(self._err9)
+            & np.isfinite(err5)
+            & (err5 > 0.002)
+            & (self._err9 < self.EXO_ERROR_RATIO * err5)
+        )
+        # Expose gated improvement cleanly on 6-col interface for parent ARX comparison
+        self.theta[self._exo_gate, 5] = self._theta9[self._exo_gate, 8]
+        self.model_error = np.where(self._exo_gate, self._err9, err5)
+
+
+class NextGenCarbonGasPolicy(NextGenSymmetricPhysicsPolicy):
+    """Arm 6a: True Carbon+Cost gas_cost_ratio (0.49) + Warm-Weather Boiler Wakeup Deterrent.
+
+    - Aligns internal AHU optimization with the true competition reward derivative:
+      1 W of natural gas emits 1.91x the CO2 of 1 W of electricity, yielding a combined
+      marginal reward ratio of ~0.49 instead of the legacy USD-only 0.30 estimate.
+    - Adds an explicit if-else wakeup guard in warm weather (OAT > 15C) when the boiler
+      is currently OFF/coasting (`held_water_target is None`), discouraging tiny simultaneous
+      chiller-cooling + reheat (< 1500 W) when slightly warmer supply air avoids firing the tank.
+    """
+
+    name = 'arm6a_carbon_gas'
+    DEFAULTS = dict(NextGenSymmetricPhysicsPolicy.DEFAULTS, gas_cost_ratio=0.49)
+    WARM_WAKEUP_OAT_K = 288.15  # 15.0 C
+    WARM_WAKEUP_MAX_REHEAT_W = 1500.0
+    WARM_WAKEUP_PENALTY_W = 140.0
+
+    def _candidate_objectives(self, group, temperature, free, low, high, max_flow, outside, water):
+        data = super()._candidate_objectives(group, temperature, free, low, high, max_flow, outside, water)
+        if outside > self.WARM_WAKEUP_OAT_K and self.held_water_target is None:
+            reheat_sum = data['reheat'].sum(axis=1)
+            chilling = data['supply'] < (data['mixed'] - 0.1)
+            sim_reheat = chilling & (reheat_sum > 10.0) & (reheat_sum < self.WARM_WAKEUP_MAX_REHEAT_W)
+            if np.any(sim_reheat):
+                data['objective'] = data['objective'] + np.where(sim_reheat, self.WARM_WAKEUP_PENALTY_W, 0.0)
+        return data
+
+
+class NextGenTropicalCeilingPolicy(NextGenSymmetricPhysicsPolicy):
+    """Arm 6b: Midday Solar/Tropical Cooling Ceiling Cushion Guard.
+
+    Prevents the 0.04 K ultra-thin upper cooling margin from causing 1-step solar/occupancy
+    overshoot comfort penalties in hot climates (Singapore, Atlanta summer, Phoenix) during
+    peak daytime hours (08:30-17:00 when OAT > 21C).
+    """
+
+    name = 'arm6b_tropical_ceiling'
+    SOLAR_GUARD_OAT_C = 21.0
+    SOLAR_GUARD_START_H = 8.5
+    SOLAR_GUARD_END_H = 17.0
+    SOLAR_CEILING_RESTORE_K = 0.04
+
+    def _band(self, obs, temperature):
+        low, high, mode = super()._band(obs, temperature)
+        if not mode or self._cur_oat_c <= self.SOLAR_GUARD_OAT_C:
+            return low, high, mode
+        if not (self.SOLAR_GUARD_START_H <= self.plan_hour <= self.SOLAR_GUARD_END_H):
+            return low, high, mode
+
+        # Restore 0.04K upper ceiling cushion on low-error zones pressed near the cooling ceiling
+        eligible = self._eligible_margin_zones() & (temperature > (high - 0.45))
+        if not np.any(eligible):
+            return low, high, mode
+
+        recovery = max(1.0, float(self.parameters['recovery_steps']))
+        t = temperature[eligible]
+        old_hi = high[eligible]
+        raw_hi = np.where(old_hi < t, t - recovery * (t - old_hi), old_hi) - self.SOLAR_CEILING_RESTORE_K
+        guarded_hi = np.maximum(raw_hi, t - np.maximum((t - raw_hi) / recovery, 0.0))
+
+        res_high = high.copy()
+        res_high[eligible] = np.maximum(low[eligible] + 0.08, guarded_hi)
+        return low, res_high, mode
+
+
+class NextGenSolarOccupancyPolicy(NextGenSymmetricPhysicsPolicy):
+    """Arm 6c: Pure-NumPy Online Gated Solar (hod_sin/cos) + Occupancy RLS Observer (Zero .pt)."""
+
+    name = 'arm6c_solar_occ_rls'
+
+    def reset(self):
+        super().reset()
+        self.reference_observer = _SolarOccCausalObserver(self.metadata, self.action_spec, self.parameters)
+
+    def _extract_exo(self, obs_arr):
+        hour = self._hour(obs_arr)
+        s_idx = self.field_index.get('hod_sin_000')
+        c_idx = self.field_index.get('hod_cos_000')
+        hs = (
+            float(obs_arr[s_idx])
+            if (s_idx is not None and np.isfinite(obs_arr[s_idx]))
+            else math.sin(hour * math.pi / 12.0)
+        )
+        hc = (
+            float(obs_arr[c_idx])
+            if (c_idx is not None and np.isfinite(obs_arr[c_idx]))
+            else math.cos(hour * math.pi / 12.0)
+        )
+        occ_raw = (
+            float(obs_arr[self.occupancy_index])
+            if (self.occupancy_index is not None and np.isfinite(obs_arr[self.occupancy_index]))
+            else 0.0
+        )
+        occ_n = math.log1p(max(occ_raw, 0.0)) / 5.0
+        return (hs, hc, occ_n)
+
+    def get_action(self, obs):
+        flat_obs = np.asarray(obs, dtype=float).reshape(-1)
+        self.reference_observer._cur_exo = self._extract_exo(flat_obs)
+        act = super().get_action(flat_obs)
+        self.reference_observer._prev_exo = self.reference_observer._cur_exo
+        return act
+
+
+class NextGenArm6FullPolicy(
+    NextGenCarbonGasPolicy,
+    NextGenTropicalCeilingPolicy,
+    NextGenSolarOccupancyPolicy,
+):
+    """Arm 6 Full (Pure Analytical + If-Else Winner Candidate, Zero .pt Dependencies).
+
+    Combines all three physically grounded fixes over Arm 5:
+    1. True Carbon+Cost gas_cost_ratio (0.49) + Warm-Weather Boiler Wakeup Guard (Arm 6a).
+    2. Midday Solar/Tropical Cooling Ceiling Cushion Guard (Arm 6b).
+    3. Gated Online Solar + Occupancy 8-Feature RLS Observer (Arm 6c).
+    """
+
+    name = 'arm6_full_if_else'
+
+
 NEXTGEN_POLICY_REGISTRY = {
     'arm0_old_base': EmptyDayConsistentPolicy,
     'arm1_air_econ_vac': Tier1AirEconomizerVacancyPolicy,
@@ -897,4 +1129,9 @@ NEXTGEN_POLICY_REGISTRY = {
     'arm3_arx2_smooth_ref': Tier3RefinedARXRecoveryPolicy,
     'arm4_nextgen_eb_coast': NextGenEnergyBalancedBasePolicy,
     'arm5_nextgen_sym_precool': NextGenSymmetricPhysicsPolicy,
+    'arm6a_carbon_gas': NextGenCarbonGasPolicy,
+    'arm6b_tropical_ceiling': NextGenTropicalCeilingPolicy,
+    'arm6c_solar_occ_rls': NextGenSolarOccupancyPolicy,
+    'arm6_full_if_else': NextGenArm6FullPolicy,
 }
+
