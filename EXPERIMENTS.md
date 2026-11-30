@@ -26,6 +26,7 @@ Chi tiet ly thuyet, kien truc va quy trinh push file xem tai [`WORKFLOW.md`](WOR
 | **Wave 7b** | **Tau Sweep + Climate-Gated 4D + 30-Day Eval (`Run 9b`):** `tau=0.6/0.7/0.8` WaterOnly + `OAT<=10°C` 4D + **`8,640`-step 30-Day Eval** | `run9b_climate_gated_and_30day_eval.ipynb` (`meoluoi3`) | Material-Balanced 3-Fold (`[1,7]\|[2,5]\|[4,8]`) | **`-4.8778`** *(`wateronly_tau60`)* | **`+0.1914`** *(**`+0.0096`** vs S1 `-4.8874`)* | *(Winner moi - San sang submit)* | **Ky luc moi toan team:** `17/13/0` (`0` thua), bac bo `climate_4d` (`8/19/3`, `-0.0107`), thang **6/6 toa** tren `8,640` buoc (30 ngay, `0.005347`) |
 | **Wave 10b** | **Smooth Base + Causal `31D` Parameter-Space AWR (`Run 10b`, Data v3):** Fast-Attack/Smooth-Decay Water + Comfort-Guarded `4D` Param-AWR (`2016` steps) | `run_smooth_base_parameter_awr_v3.ipynb` | Material-Balanced 3-Fold (`[1,7]\|[2,5]\|[4,8]`) | **`-4.9389`** *(864s)* / **`-12.6006`** *(2016s)* | **`+0.1303`** *(864s)* / **`+0.1417`** *(2016s vs `-12.7423`)* | - | **Param-AWR thang Smooth Base `27/30` kich ban:** Thang `5/6` toa (`Fairbanks +0.6512`, `B8 +0.4480`, `B2 +0.4339`); phat hien `Singapore -0.1125` do ramp lam mat som |
 | **NextGen Base** | **6-Arm Analytical Physics Base (`arm0..arm5`, Zero NN / Zero Exploit):** `2R2C` ARX + `91`-pt Econ + Inverse-Coil Water + **Energy-Balanced Free-Coast (`arm4`)** + **Symmetric Smoothstep Pre-Cool (`arm5`)** | `nextgen_physics_base.py` / `submit_nextgen_base_inference_only.ipynb` | Full 30 Scen (`2016s`) + 6 Scen (`8640s` 30-Day) | **`-4.7286`** *(864s)* / **`-12.2830`** *(2016s)* | **`+0.3406`** *(864s)* / **`+0.4593`** *(2016s)* / **`+1.9028`** *(30d)* | **`0.00984`** *(`arm5` — Ky luc LB moi!)* | **Da xac nhan Public LB `0.00984` (`-0.00013` MAE so voi `0.00997`):** Thang loi `0.00982` (`arm3`) tren **`27/30` kich ban (7d)** va **`6/6` toa nha o chu ky 30 ngay (`8640s`, `Est. LB MAE = 0.008339`)** |
+| **NextGen + RL v3** | **Arm 5 (`0.00984`) + Domain-Aligned `35D` Parameter-Space IQL-AWR (`Data v3`, `tau=0.72`):** Expectile `V(s)` + Coordinate-Aligned `[precond, margin, water_headroom]` (`alpha=0.70`) | `nextgen_rl_v3.py` / `run_nextgen_rl_v3_train_eval.ipynb` | Material-Balanced 3-Fold OOF (`30` Scen x `2016s`) | **`-4.7235`** *(864s)* / **`-12.2673`** *(2016s)* | **`+0.3457`** *(864s)* / **`+0.4750`** *(2016s, **`+0.0157` vs Arm 5**)* | *(Dang submit)* | **Ky luc OOF moi toan team (`arm5_param_iql_v3`):** Thang `Arm 5 (0.00984)` tren **`17/30` kich ban**, giam `comfort_regret` `-8.3%` (`-0.4502 -> -0.4130`), bac bo `arm6_full_if_else` (`-0.0138`, thua `24/30`) |
 
 ---
 
@@ -239,6 +240,20 @@ Chi tiet ly thuyet, kien truc va quy trinh push file xem tai [`WORKFLOW.md`](WOR
   - `arm3_arx2_smooth_ref` (`0.00982` Core): Mean Total = `-72.3388` (`+1.6159` vs Old Base, `Est. LB MAE = 0.008373`, `Tank = 335.38 K`)
   - `arm4_nextgen_eb_coast`: Mean Total = `-72.0713` (`+1.8834` vs Old Base, **`+0.2675` vs `arm3`**, `Est. LB MAE = 0.008342`, `Tank = 319.24 K`)
   - **`arm5_nextgen_sym_precool` *(Winner Submit)***: Mean Total = **`-72.0519`** (**`+1.9028` vs Old Base**, **`+0.2869` vs `arm3`**, **`Est. LB MAE = 0.008339`**) — **thang tuyet doi `arm3` tren ca `6/6` toa nha o chu ky 30 ngay (`0` hoa, `0` thua):** `B8/fairbanks_8 (+0.7742)`, `B2/fairbanks_2 (+0.4471)`, `B1/atlanta_2 (+0.2836)`, `B4/denver_2 (+0.1254)`, `B5/singapore_4 (+0.0568)`, `B7/phoenix_3 (+0.0345)`.
+
+---
+
+### NextGen + RL v3: Domain-Aligned Dual Offline RL Tournament on `Data v3` (`run_nextgen_rl_v3_train_eval.ipynb`, `2026-12-01`)
+- **Nguoi chay / Moi truong:** `dphong` — Kaggle GPU (`SEED = 42`, Material-Balanced 3-Fold `[1,7]|[2,5]|[4,8]`, 4 shards `data-v3`, `30/30` kich ban x `2,016` steps OOF).
+- **Thu muc log:** `experiment_logs/wave_nextgen_rl_v3/` (`oof_nextgen_rl_v3_summary.csv`, `nextgen_rl_v3_30scenarios_2016s.csv`, `nextgen_rl_v3_metadata.json`, `nextgen_rl_v3_report.png`).
+- **Bang doi dau OOF 30 kich ban (`2,016` steps / `864` steps) so voi moc `arm5_nextgen_sym_precool` (`0.00984` LB):**
+  - `arm5_nextgen_sym_precool` *(Anchor `0.00984` LB)*: `864s = -4.7286` | `2016s = -12.2830` | `comfort = -0.4502` | `Tank = 326.27 K`
+  - `arm6_full_if_else` *(Analytical patches)*: `864s = -4.7338` | `2016s = -12.2969` (**`-0.0138` vs Arm 5**, thua `24/30` do tang chi phi chiller buoi trua o `Phoenix/Singapore/Atlanta`)
+  - **`arm5_param_iql_v3` *(Winner tu dong chon trong Bundle Submit, `alpha_param = 0.70, lambda_q = 0.0`)***: `864s = -4.7235` (**`+0.3457` vs Old Base**) | `2016s = -12.2673` (**`+0.4750` vs Old Base**, **`+0.0157` vs Arm 5**, **thang `17/30` kich ban**, `worst = -0.1105`, giam phat comfort `-8.3%` xuong **`-0.4130`**, giu nguyen `Tank = 326.26 K`).
+  - `arm5_ahu_iql_v3` *(`AHU-Twin-IQL Reranker`, `lambda_q = 150 W`)*: `864s = -4.7091` (**`+0.0196` vs Arm 5!**) | `2016s = -12.2945` (`-0.0115` vs Arm 5, nhung **thang `21/30` kich ban (`70%`) va thang `5/6` toa nha** `B2 +0.1814`, `B7 +0.0468`, `B8 +0.0463`, `B4 +0.0188`, `B5 +0.0047`; chi bi keo tut boi duy nhat 1 kich ban cuc han `B1/fairbanks_1 -1.6875` do `lambda_q = 150 W` chua co cap gioi han tang cong suat gas `reheat` o `-25°C`).
+- **Insight nghien cuu then chot cho buoc tiep theo:**
+  1. Ca 3 Fold cua `Param-IQL-AWR` hoi tu dong nhat (`||delta_W|| ~ 0.25–0.31`, `delta_b > 0` tren ca 3 truc), tang manh nhat o `B2/fairbanks_2 (+0.5111)`, `B8/fairbanks_8 (+0.1213)`, `B7/denver_5 (+0.0504)`, `B8/denver_6 (+0.0495)`.
+  2. Nhanh `AHU-Twin-IQL` co tiem nang rat lon (`+0.0463`/kich ban tren 29/30 kich ban, `864s = -4.7091`, `comfort = -0.3643` giam `19.1%`!) neu bo sung **1-Step Plant Energy/Reheat Trust-Region** (`d_gas <= 20 W` khi `OAT < 2°C`) de khoa rieng outlier `B1/fairbanks_1`.
 
 ---
 

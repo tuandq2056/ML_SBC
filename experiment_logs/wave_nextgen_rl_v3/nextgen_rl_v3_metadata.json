@@ -1,0 +1,26 @@
+{
+  "winner_arm": "arm5_param_iql_v3",
+  "best_rl_arm": "arm5_param_iql_v3",
+  "overall_winner": "arm5_param_iql_v3",
+  "base_arm": "arm5_nextgen_sym_precool",
+  "alpha_param": 0.7,
+  "lambda_q": 0.0,
+  "oof_mean_2016": {
+    "arm0_old_base": -12.74233,
+    "arm5_nextgen_sym_precool": -12.28305,
+    "arm6_full_if_else": -12.29686,
+    "arm5_param_iql_v3": -12.26734,
+    "arm5_ahu_iql_v3": -12.29451,
+    "arm5_dual_rl_v3": -12.32603,
+    "arm6_dual_rl_v3": -12.36156
+  },
+  "oof_mean_864": {
+    "arm0_old_base": -5.06922,
+    "arm5_nextgen_sym_precool": -4.72864,
+    "arm6_full_if_else": -4.73385,
+    "arm5_param_iql_v3": -4.72352,
+    "arm5_ahu_iql_v3": -4.70906,
+    "arm5_dual_rl_v3": -4.72772,
+    "arm6_dual_rl_v3": -4.74612
+  }
+}
