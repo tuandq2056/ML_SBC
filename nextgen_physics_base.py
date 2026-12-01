@@ -1122,6 +1122,136 @@ class NextGenArm6FullPolicy(
     name = 'arm6_full_if_else'
 
 
+class NextGenCalibratedCostPolicy(NextGenSymmetricPhysicsPolicy):
+    """Arm 7a: Simulator-Calibrated Comfort Cost (1/n_zones) + Hourly Carbon+TOU Gas Ratio.
+
+    In `setpoint_energy_carbon_regret.py`, 1 K violation on 1 zone costs `0.12 / n_zones` reward,
+    while 1 W electricity costs ~0.55e-6 reward -> exact 1-step break-even is ~220,000 / n_zones W/K
+    (~5,500 W/K for a 40-zone building, vs Arm 5's hardcoded 65,000 W/K).
+    Scaling comfort_cost by `SHADOW_MULT * 220,000 / n_zones` stops AHU fans/chillers from
+    wasting 1,500+ W just to chase tiny 0.02-0.04 K excursions, while exact hourly gas/elec
+    marginal penalty ratio (0.48-0.55) aligns reheat vs air-side tradeoffs.
+    """
+
+    name = 'arm7a_cost_med'
+    SHADOW_MULT = 3.5
+    MIN_COMFORT_COST = 12000.0
+    MAX_COMFORT_COST = 45000.0
+
+    def reset(self):
+        super().reset()
+        exact_1step = 220000.0 / max(float(self.n_zones), 1.0)
+        self._calibrated_comfort_cost = float(
+            np.clip(self.SHADOW_MULT * exact_1step, self.MIN_COMFORT_COST, self.MAX_COMFORT_COST)
+        )
+
+    def _hourly_gas_ratio(self):
+        h = float(getattr(self, 'plan_hour', 12.0)) % 24.0
+        if 12.0 <= h < 19.0:
+            return 0.48
+        if 6.0 <= h < 12.0:
+            return 0.50
+        return 0.55
+
+    def _candidate_objectives(self, group, temperature, free, low, high, max_flow, outside, water):
+        orig_cc = self.parameters['comfort_cost']
+        orig_gr = self.parameters['gas_cost_ratio']
+        self.parameters['comfort_cost'] = self._calibrated_comfort_cost
+        self.parameters['gas_cost_ratio'] = self._hourly_gas_ratio()
+        try:
+            return super()._candidate_objectives(group, temperature, free, low, high, max_flow, outside, water)
+        finally:
+            self.parameters['comfort_cost'] = orig_cc
+            self.parameters['gas_cost_ratio'] = orig_gr
+
+
+class NextGenCalibratedCostLowPolicy(NextGenCalibratedCostPolicy):
+    """Arm 7a2: Stronger simulator-calibrated comfort cost (SHADOW_MULT = 2.0, ~11k W/K for 40 zones)."""
+
+    name = 'arm7a2_cost_low'
+    SHADOW_MULT = 2.0
+    MIN_COMFORT_COST = 8000.0
+    MAX_COMFORT_COST = 35000.0
+
+
+class NextGenBoilerFreeDischargePolicy(NextGenSymmetricPhysicsPolicy):
+    """Arm 7b: Unthrottled Tank Free-Discharge + End-of-Day Boiler Coasting.
+
+    Under `Boiler(energy_balance=True)`:
+    1. Removes the `observed - 2.0 K` downward floor during active heating so an over-hot tank
+       (e.g. 345 K when coil only needs 322 K) discharges freely without firing the burner to
+       fight standing loss (still safe for tankless ASHP since `req` includes 2 K headroom).
+    2. In the final 45 minutes before evening shutdown (`18:15-19:00`), if the tank already has
+       >= `req + 1.5 K` stored heat, commands 310 K so the burner stays OFF and stored tank
+       heat finishes the workday instead of dissipating overnight.
+    """
+
+    name = 'arm7b_boiler_discharge'
+    EOD_COAST_HOURS = 0.75
+    EOD_TANK_BUFFER_K = 1.5
+
+    def _water_target(self):
+        observed = float(np.clip(self.water_target_observed, 310.0, 350.0))
+        req = float(np.clip(self.required_water_target if np.isfinite(self.required_water_target) else 350.0, 310.0, 350.0))
+        active_heating = (
+            (self._step_selected_reheat_w > 10.0)
+            or (req > 310.05)
+            or (self.last_heating_step == self.step_count)
+        )
+        if active_heating:
+            self.water_reserve_ever_qualified = True
+            rem_to_end = (self.end_hour - self.plan_hour) % 24.0
+            if (
+                self.plan_mode
+                and 0.0 < rem_to_end <= self.EOD_COAST_HOURS
+                and observed >= max(self.MIN_HEATING_TARGET_K, req) + self.EOD_TANK_BUFFER_K
+            ):
+                self.held_water_target = None
+                return 310.0
+            target = min(350.0, max(self.MIN_HEATING_TARGET_K, req))
+            self.held_water_target = target
+            return float(target)
+        return super()._water_target()
+
+
+class NextGenTOUPrecoolPolicy(NextGenSymmetricPhysicsPolicy):
+    """Arm 7c: Time-of-Use & Carbon-Intensity Pre-Cooling into the 3 K Comfort Deadband.
+
+    In `electricity_energy_cost.py`, weekday electricity jumps from 18c -> 20c (+11%) and grid
+    carbon peaks at 103-105 kg/MWh at 12:00-18:59. On hot days (OAT > 24C), gently pre-cooling
+    up to 0.8 K below the upper ceiling during 09:30-12:00 stores coolth in the 4-hour floor slab
+    (`interior_mass`) to shave peak afternoon chiller load.
+    """
+
+    name = 'arm7c_tou_precool'
+    TOU_OAT_MIN_C = 24.0
+    TOU_START_H = 9.5
+    TOU_PEAK_H = 12.0
+    TOU_MAX_SHIFT_K = 0.8
+
+    def _band(self, obs, temperature):
+        low, high, mode = super()._band(obs, temperature)
+        if not mode or self._cur_oat_c <= self.TOU_OAT_MIN_C:
+            return low, high, mode
+        if not (self.TOU_START_H <= self.plan_hour < self.TOU_PEAK_H):
+            return low, high, mode
+
+        ramp = (self.plan_hour - self.TOU_START_H) / max(self.TOU_PEAK_H - self.TOU_START_H, 1e-6)
+        shift_k = self.TOU_MAX_SHIFT_K * float(np.clip(ramp, 0.0, 1.0))
+        if shift_k <= 1e-4:
+            return low, high, mode
+
+        res_high = np.maximum(low + 0.5, high - shift_k)
+        return low, res_high, mode
+
+
+class NextGenFastVacancyPolicy(NextGenSymmetricPhysicsPolicy):
+    """Arm 7d: Faster 15-Minute Empty-Day Confirmation (0.5h -> 0.25h)."""
+
+    name = 'arm7d_fast_vacancy'
+    EMPTY_CONFIRMATION_HOURS = 0.25
+
+
 NEXTGEN_POLICY_REGISTRY = {
     'arm0_old_base': EmptyDayConsistentPolicy,
     'arm1_air_econ_vac': Tier1AirEconomizerVacancyPolicy,
@@ -1133,5 +1263,11 @@ NEXTGEN_POLICY_REGISTRY = {
     'arm6b_tropical_ceiling': NextGenTropicalCeilingPolicy,
     'arm6c_solar_occ_rls': NextGenSolarOccupancyPolicy,
     'arm6_full_if_else': NextGenArm6FullPolicy,
+    'arm7a_cost_med': NextGenCalibratedCostPolicy,
+    'arm7a2_cost_low': NextGenCalibratedCostLowPolicy,
+    'arm7b_boiler_discharge': NextGenBoilerFreeDischargePolicy,
+    'arm7c_tou_precool': NextGenTOUPrecoolPolicy,
+    'arm7d_fast_vacancy': NextGenFastVacancyPolicy,
 }
+
 
