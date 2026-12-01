@@ -150,10 +150,11 @@ class HierarchicalRLInferencePolicy(NextGenCleanBasePolicy):
 
 def _rollout_worker(args):
     """Collect one 7-day (2016-step = 336 macro-step) trajectory in a worker process."""
-    scen_dir_str, repo_str, weights_np, log_std_np, n_steps, deterministic, seed = args
-    if repo_str not in sys.path:
-        sys.path.insert(0, repo_str)
-    os.chdir(repo_str)
+    scen_dir_str, repo_str, data_root_str, weights_np, log_std_np, n_steps, deterministic, seed = args
+    for p in [data_root_str, repo_str]:
+        if p and p not in sys.path:
+            sys.path.insert(0, p)
+    os.chdir(data_root_str)
     import gin
     gin.clear_config()
     from smart_buildings.evaluate import create_building_meta_data, load_hybrid_environment
@@ -210,6 +211,7 @@ def _rollout_worker(args):
 
 def train_hierarchical_ppo(
     repo_dir: Path,
+    data_root: Path | None = None,
     n_iters: int = 12,
     n_workers: int = 8,
     n_steps: int = 2016,
@@ -223,6 +225,8 @@ def train_hierarchical_ppo(
     import torch
     import torch.nn as nn
 
+    if data_root is None:
+        data_root = repo_dir
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     class ActorCritic(nn.Module):
@@ -265,7 +269,7 @@ def train_hierarchical_ppo(
             val = self.critic_net(s).squeeze(-1)
             return dist, val
 
-    all_scens = sorted([p.parent for p in (repo_dir / "smart_buildings" / "training_scenarios").rglob("config.gin")])
+    all_scens = sorted([p.parent for p in (data_root / "smart_buildings" / "training_scenarios").rglob("config.gin")])
     # Hold out 10 representative scenarios (same 10 as ablation!) for clean OOF evaluation; train on the other 20!
     by_clim = {}
     for s in all_scens:
@@ -293,7 +297,7 @@ def train_hierarchical_ppo(
     # Baseline deterministic eval of iteration 0 (arm10_clean_base) on val_scens
     t0 = time.time()
     with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
-        base_tasks = [(str(s), str(repo_dir), None, None, n_steps, True, 0) for s in val_scens]
+        base_tasks = [(str(s), str(repo_dir), str(data_root), None, None, n_steps, True, 0) for s in val_scens]
         base_res = list(ex.map(_rollout_worker, base_tasks))
     base_val = float(np.mean([r["total_r"] for r in base_res]))
     best_val = base_val
@@ -307,7 +311,7 @@ def train_hierarchical_ppo(
         batch_scens = rng.sample(train_scens, k=min(n_workers, len(train_scens)))
         w_np = model.export_numpy()
         ls_np = model.log_std.detach().cpu().numpy()
-        tasks = [(str(s), str(repo_dir), w_np, ls_np, n_steps, False, it * 100 + i) for i, s in enumerate(batch_scens)]
+        tasks = [(str(s), str(repo_dir), str(data_root), w_np, ls_np, n_steps, False, it * 100 + i) for i, s in enumerate(batch_scens)]
 
         with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
             trajs = list(ex.map(_rollout_worker, tasks))
@@ -391,7 +395,7 @@ def train_hierarchical_ppo(
         if (it % 3 == 0) or (it == n_iters):
             w_eval = model.export_numpy()
             with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
-                val_tasks = [(str(s), str(repo_dir), w_eval, None, n_steps, True, 0) for s in val_scens]
+                val_tasks = [(str(s), str(repo_dir), str(data_root), w_eval, None, n_steps, True, 0) for s in val_scens]
                 val_res = list(ex.map(_rollout_worker, val_tasks))
             val_mean = float(np.mean([r["total_r"] for r in val_res]))
             gain_vs_base = val_mean - base_val
