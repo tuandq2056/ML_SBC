@@ -1632,6 +1632,248 @@ class NextGenShieldedMPCColdTankPolicy(NextGenShieldedMPCPolicy):
         return super()._water_target()
 
 
+class NextGenPulseCoastPolicy(NextGenSymmetricPhysicsPolicy):
+    """Arm 9a/9b: Deadband Pulse-and-Coast (ON-OFF Hysteresis) to cut 200 Pa + 30% OAT parasitic load.
+
+    When Arm 5 must turn an AHU ON under partial load & harsh OAT, instead of stopping right at the
+    comfort boundary (which forces the AHU back ON every 5-min step), this policy tests pushing the
+    zone deeper into the comfort deadband by PULSE_DEPTH_K so the AHU can stay completely OFF for
+    multiple subsequent steps. Accepted strictly when cycle-average cost beats Arm 5 by >= 8%
+    without worsening 1-step comfort penalty or spiking fan pressure.
+    """
+
+    name = 'arm9a_pulse_coast_05'
+    PULSE_DEPTH_K = 0.5
+    MAX_COAST_STEPS = 6.0
+    MIN_CYCLE_SAVING = 0.92
+    MAX_PRESSURE_MULT = 1.5
+    MAX_PRESSURE_FLOOR_PA = 450.0
+    EOD_NO_PULSE_HOURS = 0.5
+
+    def _plain_choice(self, group, temperature, drift, low, high, max_flow, outside, water):
+        base_data = self._candidate_objectives(group, temperature, drift, low, high, max_flow, outside, water)
+        best = int(np.argmin(base_data['objective']))
+        base_obj = float(base_data['objective'][best])
+        if float(base_data['off_objective']) <= base_obj:
+            return {
+                'run': 0, 'pressure': 0.0, 'setpoint': 305.0, 'recirc': 0.7,
+                'damper': np.full(group.size, self.MIN_DAMPER), 'conductance': np.zeros(group.size),
+                'supply': np.full(group.size, base_data['mixed'][best]), 'reheat': np.zeros(group.size),
+            }
+
+        normal = {
+            'run': 1, 'pressure': float(base_data['pressure'][best]), 'setpoint': float(base_data['setpoint'][best]),
+            'recirc': float(base_data['recirc'][best]), 'damper': base_data['dampers'][best].copy(),
+            'conductance': base_data['conductance'][best].copy(), 'supply': np.full(group.size, base_data['supply'][best]),
+            'reheat': base_data['reheat'][best].copy(),
+        }
+
+        # Only pulse during occupied comfort mode, not near end-of-day coasting
+        rem_to_end = (self.end_hour - getattr(self, 'plan_hour', 12.0)) % 24.0
+        if not getattr(self, 'plan_mode', False) or rem_to_end <= self.EOD_NO_PULSE_HOURS:
+            return normal
+
+        t_grp = temperature[group]
+        d_grp = drift[group]
+        lo_grp = low[group]
+        hi_grp = high[group]
+        t_free = t_grp + d_grp
+
+        need_cool = t_free > hi_grp
+        need_heat = t_free < lo_grp
+        # Never pulse on mixed heating/cooling AHU groups
+        if (need_cool.any() and need_heat.any()) or (not need_cool.any() and not need_heat.any()):
+            return normal
+
+        base_pred = base_data['predicted'][best]
+        base_viol = np.maximum(lo_grp - base_pred, 0.0) + np.maximum(base_pred - hi_grp, 0.0)
+        base_pen = float(np.sum(base_viol + 2.0 * base_viol ** 2))
+        max_p = max(normal['pressure'] * self.MAX_PRESSURE_MULT, self.MAX_PRESSURE_FLOOR_PA)
+
+        pulse_low = low.copy()
+        pulse_high = high.copy()
+        depth = float(self.PULSE_DEPTH_K)
+
+        if need_cool.any():
+            # Only pulse cooling when outside air is hot enough that continuous ON pays ventilation tax
+            if outside <= float(np.min(hi_grp)) - 1.5:
+                return normal
+            near_hi = t_free > (hi_grp - depth)
+            if not near_hi.any():
+                return normal
+            new_hi = np.where(near_hi, np.maximum(lo_grp + 0.5, hi_grp - depth), hi_grp)
+            pulse_high[group] = new_hi
+            is_cooling = True
+        else:
+            # Only pulse heating when outside air is cold enough that continuous ON pays freezing OAT tax
+            if outside >= float(np.max(lo_grp)) - 5.0:
+                return normal
+            near_lo = t_free < (lo_grp + depth)
+            if not near_lo.any():
+                return normal
+            new_lo = np.where(near_lo, np.minimum(hi_grp - 0.5, lo_grp + depth), lo_grp)
+            pulse_low[group] = new_lo
+            is_cooling = False
+
+        p_data = self._candidate_objectives(group, temperature, drift, pulse_low, pulse_high, max_flow, outside, water)
+        p_best = int(np.argmin(p_data['objective']))
+        p_pressure = float(p_data['pressure'][p_best])
+        if p_pressure > max_p:
+            return normal
+
+        p_pred = p_data['predicted'][p_best]
+        p_viol = np.maximum(lo_grp - p_pred, 0.0) + np.maximum(p_pred - hi_grp, 0.0)
+        p_pen = float(np.sum(p_viol + 2.0 * p_viol ** 2))
+        if p_pen > base_pen + 1e-4:
+            return normal
+
+        # Compute earned OFF coast steps across all active zones in the group
+        if is_cooling:
+            margin_gained = hi_grp - p_pred
+            pos_drift = np.maximum(d_grp, 0.015)
+            # Restrict coast estimate to zones drifting up or currently near hi
+            active_mask = (d_grp > 0.005) | need_cool
+            if not active_mask.any() or np.any(margin_gained[active_mask] <= 0.05):
+                return normal
+            coast_steps = float(np.min(margin_gained[active_mask] / pos_drift[active_mask]))
+        else:
+            margin_gained = p_pred - lo_grp
+            neg_drift = np.maximum(-d_grp, 0.015)
+            active_mask = (d_grp < -0.005) | need_heat
+            if not active_mask.any() or np.any(margin_gained[active_mask] <= 0.05):
+                return normal
+            coast_steps = float(np.min(margin_gained[active_mask] / neg_drift[active_mask]))
+
+        n_coast = min(self.MAX_COAST_STEPS, max(0.0, math.floor(coast_steps)))
+        if n_coast < 1.0:
+            return normal
+
+        # True energy cost of pulse candidate (excluding artificial pulse band penalty)
+        p_energy = float(p_data['objective'][p_best]) - float(self.parameters['comfort_cost']) * float(
+            np.sum(
+                np.maximum(pulse_low[group] - p_pred, 0.0) + np.maximum(p_pred - pulse_high[group], 0.0)
+                + 2.0 * (np.maximum(pulse_low[group] - p_pred, 0.0) + np.maximum(p_pred - pulse_high[group], 0.0)) ** 2
+            )
+        )
+        base_energy = base_obj - float(self.parameters['comfort_cost']) * base_pen
+        if p_energy <= 0.0 or base_energy <= 0.0:
+            return normal
+
+        # Accept strictly when cycle-average energy/step beats normal by >= 8%
+        if (p_energy / (1.0 + n_coast)) >= (base_energy * self.MIN_CYCLE_SAVING):
+            return normal
+
+        return {
+            'run': 1, 'pressure': p_pressure, 'setpoint': float(p_data['setpoint'][p_best]),
+            'recirc': float(p_data['recirc'][p_best]), 'damper': p_data['dampers'][p_best].copy(),
+            'conductance': p_data['conductance'][p_best].copy(), 'supply': np.full(group.size, p_data['supply'][p_best]),
+            'reheat': p_data['reheat'][p_best].copy(),
+        }
+
+
+class NextGenPulseCoast10Policy(NextGenPulseCoastPolicy):
+    """Arm 9b: Deeper Deadband Pulse-and-Coast (1.0 K depth, up to 8 OFF steps)."""
+
+    name = 'arm9b_pulse_coast_10'
+    PULSE_DEPTH_K = 1.0
+    MAX_COAST_STEPS = 8.0
+
+
+class NextGenPenguinPrecoolPolicy(NextGenSymmetricPhysicsPolicy):
+    """Arm 9c: Online Night Economizer Precool (ported from AsteriosPanoras PenguinPrecool).
+
+    During the 5-hour pre-dawn window before comfort_mode_soon, when outdoor air is at least
+    PC_ECON_K (2 K) cooler than mean zone temperature on warm/cooling-need buildings, lowers
+    standby_maximum to harvest free outside-air cooling into the building thermal mass (0 chiller).
+    Auto-freezes permanently if 2 mornings arrive overcooled.
+    """
+
+    name = 'arm9c_penguin_precool'
+    PC_GATE_C = 11.0
+    PC_ECON_K = 2.0
+    PC_BELOW_HI_K = 0.5
+    PC_STEP_K = 0.25
+    PC_ALPHA = 0.5
+    PC_WINDOW_HOURS = 5.0
+
+    def reset(self):
+        super().reset()
+        self._pc_frozen = False
+        self._pc_overcool_mornings = 0
+        self._pc_need_ema = None
+        self._pc_day_max_oat_c = -99.0
+        self._pc_prev_day_max_oat_c = None
+        self._pc_day_max_cool_excess = 0.0
+        self._pc_was_mode = False
+        self._pc_precool_active_night = False
+
+    def _band(self, obs, temperature):
+        low, high, mode = super()._band(obs, temperature)
+        oat_c = float(getattr(self, '_cur_oat_c', 15.0))
+        if oat_c > self._pc_day_max_oat_c:
+            self._pc_day_max_oat_c = oat_c
+
+        mean_t = float(np.nanmean(temperature)) if temperature.size else 295.0
+        max_t = float(np.nanmax(temperature)) if temperature.size else 295.0
+        min_t = float(np.nanmin(temperature)) if temperature.size else 295.0
+        cb_lo = float(self.comfort_band[0])
+        cb_hi = float(self.comfort_band[1])
+
+        # Track occupied day start/end transitions for online learning & overcool guard
+        if mode and not self._pc_was_mode:
+            # Morning arrival: check if night precool overcooled any zone
+            if self._pc_precool_active_night and min_t < (cb_lo + 0.3):
+                self._pc_overcool_mornings += 1
+                if self._pc_overcool_mornings >= 2:
+                    self._pc_frozen = True
+            self._pc_precool_active_night = False
+            self._pc_day_max_cool_excess = 0.0
+        elif (not mode) and self._pc_was_mode:
+            # End of occupied day: update online EMA of cooling need & warm-gate OAT
+            self._pc_prev_day_max_oat_c = self._pc_day_max_oat_c
+            self._pc_day_max_oat_c = oat_c
+            if self._pc_need_ema is None:
+                self._pc_need_ema = self._pc_day_max_cool_excess
+            else:
+                self._pc_need_ema = self.PC_ALPHA * self._pc_day_max_cool_excess + (1.0 - self.PC_ALPHA) * self._pc_need_ema
+        self._pc_was_mode = bool(mode)
+
+        if mode:
+            excess = max(0.0, max_t - (cb_hi - 0.25))
+            if excess > self._pc_day_max_cool_excess:
+                self._pc_day_max_cool_excess = excess
+            return low, high, mode
+
+        if self._pc_frozen:
+            return low, high, mode
+
+        # Check 5-hour pre-dawn window before start_hour (and outside comfort_mode_soon)
+        remaining = (self.start_hour - getattr(self, 'plan_hour', 12.0)) % 24.0
+        horizon = float(self.parameters['precondition_hours'])
+        if not (horizon < remaining <= horizon + self.PC_WINDOW_HOURS):
+            return low, high, mode
+
+        # Warm gate + cooling need gate
+        ref_oat_c = self._pc_prev_day_max_oat_c if self._pc_prev_day_max_oat_c is not None else self._pc_day_max_oat_c
+        warm_gate = ref_oat_c >= self.PC_GATE_C
+        need_gate = (self._pc_need_ema > 0.0) if (self._pc_need_ema is not None) else (ref_oat_c >= 18.0 or mean_t > cb_hi - 0.5)
+        if not (warm_gate and need_gate):
+            return low, high, mode
+
+        # Free economizer condition: outdoor air strictly cooler than indoor mean by >= 2 K
+        oat_k = oat_c + 273.15
+        if oat_k > (mean_t - self.PC_ECON_K):
+            return low, high, mode
+
+        target_standby_max = max(cb_hi - self.PC_BELOW_HI_K, max_t - self.PC_STEP_K, cb_lo + 0.5)
+        if target_standby_max >= float(np.max(high)):
+            return low, high, mode
+
+        self._pc_precool_active_night = True
+        new_high = np.minimum(high, np.maximum(low + 0.1, target_standby_max))
+        return low, new_high, mode
+
+
 NEXTGEN_POLICY_REGISTRY = {
     'arm0_old_base': EmptyDayConsistentPolicy,
     'arm1_air_econ_vac': Tier1AirEconomizerVacancyPolicy,
@@ -1653,6 +1895,9 @@ NEXTGEN_POLICY_REGISTRY = {
     'arm8_mpc_shield': NextGenShieldedMPCPolicy,
     'arm8_mpc_shield_h8': NextGenShieldedMPCH8Policy,
     'arm8_mpc_shield_cold_tank': NextGenShieldedMPCColdTankPolicy,
+    'arm9a_pulse_coast_05': NextGenPulseCoastPolicy,
+    'arm9b_pulse_coast_10': NextGenPulseCoast10Policy,
+    'arm9c_penguin_precool': NextGenPenguinPrecoolPolicy,
 }
 
 
