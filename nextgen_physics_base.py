@@ -1473,6 +1473,165 @@ class NextGenFullMPCPolicy(
     name = 'arm8b_mpc_full'
 
 
+class NextGenShieldedMPCPolicy(NextGenMultiStepMPCPolicy):
+    """Arm 8c: Hard-Comfort-Shielded Multi-Step AHU MPC (H=5) with Exact Coil Capacity.
+
+    Preserves arm8a_mpc_ahu's energy/carbon wins across Singapore/Denver/Atlanta/Phoenix while
+    eliminating Fairbanks comfort regression via:
+    1. Exact physical reheat coil capacity (`min(air_cap, water_valve_cap * (water - 293))`) in
+       future rollout so MPC never defers heating when the tank/coil is near saturation.
+    2. Hard 1-step Comfort Shield: only candidates (or OFF) with 1-step thermal violation penalty
+       `<= base_best_penalty + 1e-4` are eligible for MPC reranking.
+    """
+
+    name = 'arm8_mpc_shield'
+    MPC_HORIZON = 5
+    MPC_TOP_K = 16
+    MPC_GAMMA = 0.92
+    MPC_FUTURE_WEIGHT = 0.85
+
+    def _mpc_future_costs_water(self, group, T_init, free_grp, outside, max_flow_grp, water):
+        n_cand, n_grp = T_init.shape
+        response = np.maximum(self.theta[group, 5], 0.01)
+        cap_cool_w = max_flow_grp * self.AIR_CAPACITY * 10.0
+        air_heat_cap = max_flow_grp * self.AIR_CAPACITY * max(self.MAX_DISCHARGE_K - 293.0, 1.0)
+        water_heat_cap = self.WATER_VALVE_CAPACITY * math.sqrt(20.0) * max(float(water) - 293.0, 0.0)
+        cap_heat_w = np.minimum(air_heat_cap, water_heat_cap)
+        was_empty = bool(self.plan_mode and self.empty_day_relaxed_steps > 0 and self.step_count > 6)
+
+        T_cur = T_init.copy()
+        total_future = np.zeros(n_cand, dtype=float)
+        base_hour = float(getattr(self, 'plan_hour', 12.0))
+        cc = float(self.parameters['comfort_cost'])
+
+        for k in range(1, self.MPC_HORIZON):
+            h_k = (base_hour + k / 12.0) % 24.0
+            lo_k, hi_k, _ = self._future_band_bounds(h_k, n_grp, was_empty)
+            e_mult = self._tou_elec_mult(h_k)
+            g_ratio = self._tou_gas_ratio(h_k)
+
+            T_free = T_cur + free_grp[None, :]
+            cool_need_w = np.maximum(T_free - hi_k[None, :], 0.0) * 1000.0 / response[None, :]
+            heat_need_w = np.maximum(lo_k[None, :] - T_free, 0.0) * 1000.0 / response[None, :]
+
+            econ_avail = outside < (T_free - 1.5)
+            cool_elec_rate = np.where(econ_avail, 0.08, 1.0 / 3.5 + 0.06)
+            cool_w_deliv = np.minimum(cool_need_w, cap_cool_w[None, :])
+            heat_w_deliv = np.minimum(heat_need_w, cap_heat_w[None, :])
+
+            cool_short_k = np.maximum(cool_need_w - cool_w_deliv, 0.0) * response[None, :] / 1000.0
+            heat_short_k = np.maximum(heat_need_w - heat_w_deliv, 0.0) * response[None, :] / 1000.0
+            viol_k = cool_short_k + heat_short_k
+
+            step_cost = (
+                e_mult * np.sum(cool_elec_rate * cool_w_deliv + (g_ratio + 0.05) * heat_w_deliv, axis=1)
+                + cc * np.sum(viol_k + 2.0 * viol_k ** 2, axis=1)
+            )
+            total_future += (self.MPC_GAMMA ** k) * step_cost
+            T_cur = T_free + (heat_w_deliv - cool_w_deliv) * response[None, :] / 1000.0
+
+        return self.MPC_FUTURE_WEIGHT * total_future
+
+    def _plain_choice(self, group, temperature, drift, low, high, max_flow, outside, water):
+        data = self._candidate_objectives(group, temperature, drift, low, high, max_flow, outside, water)
+        obj = data['objective']
+        best_base = int(np.argmin(obj))
+        base_is_off = float(data['off_objective']) <= float(obj[best_base])
+
+        t_grp = temperature[group]
+        d_grp = drift[group]
+        lo_grp = low[group]
+        hi_grp = high[group]
+        off_pred = t_grp + d_grp
+
+        pred_all = data['predicted']
+        viol_all = np.maximum(lo_grp[None, :] - pred_all, 0.0) + np.maximum(pred_all - hi_grp[None, :], 0.0)
+        pen_all = np.sum(viol_all + 2.0 * viol_all ** 2, axis=1)
+        off_viol = np.maximum(lo_grp - off_pred, 0.0) + np.maximum(off_pred - hi_grp, 0.0)
+        off_pen = float(np.sum(off_viol + 2.0 * off_viol ** 2))
+        ref_pen = off_pen if base_is_off else float(pen_all[best_base])
+
+        # Hard Comfort Shield: never allow MPC to introduce 1-step comfort violations vs Arm 5
+        safe_cand = pen_all <= (ref_pen + 1e-4)
+        safe_off = off_pen <= (ref_pen + 1e-4)
+
+        k = min(self.MPC_TOP_K, obj.size)
+        masked_obj = np.where(safe_cand, obj, 1e12)
+        top_idx = np.argpartition(masked_obj, k - 1)[:k]
+        if best_base not in top_idx:
+            top_idx[0] = best_base
+
+        T_stack = np.vstack([pred_all[top_idx], off_pred[None, :]])
+        e0 = self._tou_elec_mult(float(getattr(self, 'plan_hour', 12.0)))
+        fut = self._mpc_future_costs_water(group, T_stack, d_grp, outside, max_flow[group], water)
+
+        tot_cand = np.where(safe_cand[top_idx], e0 * obj[top_idx] + fut[:k], 1e12)
+        tot_off = (e0 * float(data['off_objective']) + float(fut[k])) if safe_off else 1e12
+
+        best_local = int(np.argmin(tot_cand))
+        best = int(top_idx[best_local])
+
+        if tot_off <= float(tot_cand[best_local]):
+            return {
+                'run': 0, 'pressure': 0.0, 'setpoint': 305.0, 'recirc': 0.7,
+                'damper': np.full(group.size, self.MIN_DAMPER), 'conductance': np.zeros(group.size),
+                'supply': np.full(group.size, data['mixed'][best]), 'reheat': np.zeros(group.size),
+            }
+        return {
+            'run': 1, 'pressure': float(data['pressure'][best]), 'setpoint': float(data['setpoint'][best]),
+            'recirc': float(data['recirc'][best]), 'damper': data['dampers'][best].copy(),
+            'conductance': data['conductance'][best].copy(), 'supply': np.full(group.size, data['supply'][best]),
+            'reheat': data['reheat'][best].copy(),
+        }
+
+
+class NextGenShieldedMPCH8Policy(NextGenShieldedMPCPolicy):
+    """Arm 8d: Hard-Comfort-Shielded Multi-Step AHU MPC with Longer Horizon (H=8 steps = 35 min)."""
+
+    name = 'arm8_mpc_shield_h8'
+    MPC_HORIZON = 8
+    MPC_GAMMA = 0.94
+    MPC_FUTURE_WEIGHT = 0.85
+
+
+class NextGenShieldedMPCColdTankPolicy(NextGenShieldedMPCPolicy):
+    """Arm 8e: Shielded MPC (H=5) + Cold-Climate-Only Tank Free-Discharge (OAT < 5 C).
+
+    Applies Arm 7b's unthrottled tank free-discharge & EOD coasting strictly when OAT < 5 C
+    (capturing Fairbanks +0.021 gain while leaving mild Atlanta completely untouched).
+    """
+
+    name = 'arm8_mpc_shield_cold_tank'
+    COLD_DISCHARGE_OAT_C = 5.0
+    EOD_COAST_HOURS = 0.75
+    EOD_TANK_BUFFER_K = 1.5
+
+    def _water_target(self):
+        if self._cur_oat_c >= self.COLD_DISCHARGE_OAT_C:
+            return super()._water_target()
+        observed = float(np.clip(self.water_target_observed, 310.0, 350.0))
+        req = float(np.clip(self.required_water_target if np.isfinite(self.required_water_target) else 350.0, 310.0, 350.0))
+        active_heating = (
+            (self._step_selected_reheat_w > 10.0)
+            or (req > 310.05)
+            or (self.last_heating_step == self.step_count)
+        )
+        if active_heating:
+            self.water_reserve_ever_qualified = True
+            rem_to_end = (self.end_hour - self.plan_hour) % 24.0
+            if (
+                self.plan_mode
+                and 0.0 < rem_to_end <= self.EOD_COAST_HOURS
+                and observed >= max(self.MIN_HEATING_TARGET_K, req) + self.EOD_TANK_BUFFER_K
+            ):
+                self.held_water_target = None
+                return 310.0
+            target = min(350.0, max(self.MIN_HEATING_TARGET_K, req))
+            self.held_water_target = target
+            return float(target)
+        return super()._water_target()
+
+
 NEXTGEN_POLICY_REGISTRY = {
     'arm0_old_base': EmptyDayConsistentPolicy,
     'arm1_air_econ_vac': Tier1AirEconomizerVacancyPolicy,
@@ -1491,7 +1650,11 @@ NEXTGEN_POLICY_REGISTRY = {
     'arm7d_fast_vacancy': NextGenFastVacancyPolicy,
     'arm8a_mpc_ahu': NextGenMultiStepMPCPolicy,
     'arm8b_mpc_full': NextGenFullMPCPolicy,
+    'arm8_mpc_shield': NextGenShieldedMPCPolicy,
+    'arm8_mpc_shield_h8': NextGenShieldedMPCH8Policy,
+    'arm8_mpc_shield_cold_tank': NextGenShieldedMPCColdTankPolicy,
 }
+
 
 
 
