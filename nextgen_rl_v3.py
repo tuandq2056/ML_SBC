@@ -879,8 +879,23 @@ class NextGenRLMixin:
         pen = np.sum(viol + 2.0 * viol ** 2, axis=1)
         base_pen = float(pen[best_base])
 
-        # Hard Comfort Shield: only candidates with <= base_pen comfort penalty are eligible for RL bonus!
-        safe_mask = pen <= (base_pen + 1e-7)
+        # 2-Layer Physical Trust-Region Shield:
+        # 1) Hard Comfort Monotonicity: candidate must NEVER worsen 1-step thermal violation (`pen <= base_pen`).
+        # 2) Cold-Weather Gas & Plant Power Cap: when `best_base` already has zero violation (`base_pen == 0`),
+        #    forbid picking candidates that burn extra gas reheat (> +15 W) or extra plant cost (> +25 W),
+        #    eliminating Arctic cold-air intake + gas reheat waste (e.g. B1/fairbanks_1 at -25C) while
+        #    allowing full comfort-recovery improvements when `base_pen > 0`!
+        cc = float(self.parameters["comfort_cost"])
+        reheat_sum = data["reheat"].sum(axis=1)
+        plant_cost = (obj - cc * pen) + 0.20 * reheat_sum  # includes true carbon marginal weight of gas
+        base_reheat = float(reheat_sum[best_base])
+        base_plant = float(plant_cost[best_base])
+
+        comfort_ok = pen <= (base_pen + 1e-7)
+        improves_comfort = pen < (base_pen - 1e-6)
+        energy_ok = (reheat_sum <= base_reheat + 15.0) & (plant_cost <= base_plant + 25.0)
+        recovery_ok = improves_comfort & (plant_cost <= base_plant + 180.0)
+        safe_mask = comfort_ok & (energy_ok | recovery_ok)
         if int(np.sum(safe_mask)) <= 1:
             return data
 

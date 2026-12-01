@@ -1,0 +1,29 @@
+{
+  "grand_winner_2016s": "apex_norew_clean",
+  "phys_best": "apex_norew_clean",
+  "rl_best": "apex_plus_param_iql",
+  "mean_2016": {
+    "arm0_old_base": -12.74233,
+    "arm5_nextgen_sym_precool": -12.28305,
+    "arm5_param_iql_v3": -12.26734,
+    "boost4_ultra_hybrid": -12.26418,
+    "apex_base_clean": -12.23224,
+    "apex_norew_clean": -12.22953,
+    "apex_plus_param_iql": -12.26416,
+    "apex_norew_plus_param_iql": -12.2767
+  },
+  "mean_30d": {
+    "arm0_old_base": -73.95475,
+    "arm3_arx2_smooth_ref": -72.33884,
+    "arm5_nextgen_sym_precool": -72.05192,
+    "apex_norew_clean": -72.05115,
+    "apex_plus_param_iql": -72.07234
+  },
+  "est_lb_mae_30d": {
+    "arm0_old_base": 0.00856,
+    "arm3_arx2_smooth_ref": 0.008373,
+    "arm5_nextgen_sym_precool": 0.008339,
+    "apex_norew_clean": 0.008339,
+    "apex_plus_param_iql": 0.008342
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "winner_30d": "apex_base_clean",
+  "apex_base_clean_mean_30d": -71.97369057990466,
+  "apex_norew_clean_mean_30d": -71.97506133438746,
+  "arm5_mean_30d": -72.05191972894336,
+  "gain_apex_base_mean_30d": 0.07822914903870999,
+  "gain_apex_base_sum6_30d": 0.46937489423226,
+  "gain_apex_norew_mean_30d": 0.07685839455591055,
+  "gain_apex_norew_sum6_30d": 0.46115036733546333
+}
