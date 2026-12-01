@@ -1252,6 +1252,227 @@ class NextGenFastVacancyPolicy(NextGenSymmetricPhysicsPolicy):
     EMPTY_CONFIRMATION_HOURS = 0.25
 
 
+class NextGenMultiStepMPCPolicy(NextGenSymmetricPhysicsPolicy):
+    """Arm 8a: Fast Vectorized Multi-Step Lookahead AHU MPC (H=5 steps = 20 min, 100% Online Physics).
+
+    Fixes the 1-step myopic blindness of Arm 5 without any offline training data or distribution shift:
+    - Evaluates the Top-12 candidates from Arm 5's 91-point grid + OFF over a 5-step (20 min) horizon.
+    - Penalizes candidates that over-cool/over-heat non-critical zones via MIN_DAMPER=0.1 and create
+      future reheat/chiller bills at t+1..t+4.
+    - Incorporates exact simulator TOU electricity pricing (16c/18c/20c) & hourly carbon intensity
+      (88-105 kg/MWh) plus upcoming evening shutdown (19:00) coasting.
+    """
+
+    name = 'arm8a_mpc_ahu'
+    MPC_HORIZON = 5       # current step + 4 future 5-min steps (20 min lookahead)
+    MPC_TOP_K = 12
+    MPC_GAMMA = 0.92
+    MPC_FUTURE_WEIGHT = 0.85
+
+    @staticmethod
+    def _tou_elec_mult(hour: float) -> float:
+        h = hour % 24.0
+        if 12.0 <= h < 19.0:
+            return 1.031   # 20c + ~104 kg/MWh peak
+        if 6.0 <= h < 12.0:
+            return 1.000   # 18c + ~99 kg/MWh mid
+        return 0.949       # 16c + ~89 kg/MWh off-peak
+
+    @staticmethod
+    def _tou_gas_ratio(hour: float) -> float:
+        h = hour % 24.0
+        if 12.0 <= h < 19.0:
+            return 0.48
+        if 6.0 <= h < 12.0:
+            return 0.50
+        return 0.55
+
+    def _future_band_bounds(self, h_k: float, n_grp: int, was_empty: bool):
+        h = h_k % 24.0
+        if was_empty:
+            return (
+                np.full(n_grp, self.parameters['standby_minimum']),
+                np.full(n_grp, self.parameters['standby_maximum']),
+                False,
+            )
+        in_comfort = self.start_hour <= h < self.end_hour
+        if in_comfort:
+            m = 0.04
+            return (
+                np.full(n_grp, self.comfort_band[0] + m),
+                np.full(n_grp, self.comfort_band[1] - m),
+                True,
+            )
+        rem = (self.start_hour - h) % 24.0
+        horizon = max(0.1, float(self.parameters['precondition_hours']))
+        if 1e-6 < rem <= horizon:
+            p = float(np.clip(1.0 - rem / horizon, 0.0, 1.0))
+            sp = 3.0 * p ** 2 - 2.0 * p ** 3
+            lo = self.eco_band[0] + sp * (self.comfort_band[0] - self.eco_band[0]) + 0.04
+            hi = self.eco_band[1] + sp * (self.comfort_band[1] - self.eco_band[1]) - 0.04
+            return np.full(n_grp, lo), np.full(n_grp, hi), False
+        return (
+            np.full(n_grp, self.parameters['standby_minimum']),
+            np.full(n_grp, self.parameters['standby_maximum']),
+            False,
+        )
+
+    def _mpc_future_costs(self, group, T_init, free_grp, outside, max_flow_grp):
+        """Vectorized analytical multi-step continuation cost for K+1 candidate next states."""
+        n_cand, n_grp = T_init.shape
+        response = np.maximum(self.theta[group, 5], 0.01)  # K per kW
+        cap_cool_w = max_flow_grp * self.AIR_CAPACITY * 10.0
+        cap_heat_w = max_flow_grp * self.AIR_CAPACITY * 12.0
+        was_empty = bool(self.plan_mode and self.empty_day_relaxed_steps > 0 and self.step_count > 6)
+
+        T_cur = T_init.copy()
+        total_future = np.zeros(n_cand, dtype=float)
+        base_hour = float(getattr(self, 'plan_hour', 12.0))
+        cc = float(self.parameters['comfort_cost'])
+
+        for k in range(1, self.MPC_HORIZON):
+            h_k = (base_hour + k / 12.0) % 24.0
+            lo_k, hi_k, mode_k = self._future_band_bounds(h_k, n_grp, was_empty)
+            e_mult = self._tou_elec_mult(h_k)
+            g_ratio = self._tou_gas_ratio(h_k)
+
+            # Free-drift 1 step forward
+            T_free = T_cur + free_grp[None, :]
+            cool_need_w = np.maximum(T_free - hi_k[None, :], 0.0) * 1000.0 / response[None, :]
+            heat_need_w = np.maximum(lo_k[None, :] - T_free, 0.0) * 1000.0 / response[None, :]
+
+            # Economizer free cooling when ambient air is cooler than zone
+            econ_avail = outside < (T_free - 1.5)
+            cool_elec_rate = np.where(econ_avail, 0.08, 1.0 / 3.5 + 0.06)
+            cool_w_deliv = np.minimum(cool_need_w, cap_cool_w[None, :])
+            heat_w_deliv = np.minimum(heat_need_w, cap_heat_w[None, :])
+
+            # Residual violation if physical capacity is exceeded
+            cool_short_k = np.maximum(cool_need_w - cool_w_deliv, 0.0) * response[None, :] / 1000.0
+            heat_short_k = np.maximum(heat_need_w - heat_w_deliv, 0.0) * response[None, :] / 1000.0
+            viol_k = cool_short_k + heat_short_k
+
+            step_cost = (
+                e_mult * np.sum(cool_elec_rate * cool_w_deliv + (g_ratio + 0.05) * heat_w_deliv, axis=1)
+                + cc * np.sum(viol_k + 2.0 * viol_k ** 2, axis=1)
+            )
+            total_future += (self.MPC_GAMMA ** k) * step_cost
+
+            # Next state after optimal future step brings T back toward feasible band
+            T_cur = T_free + (heat_w_deliv - cool_w_deliv) * response[None, :] / 1000.0
+
+        return self.MPC_FUTURE_WEIGHT * total_future
+
+    def _plain_choice(self, group, temperature, drift, low, high, max_flow, outside, water):
+        data = self._candidate_objectives(group, temperature, drift, low, high, max_flow, outside, water)
+        obj = data['objective']
+        n_cand = obj.size
+        k = min(self.MPC_TOP_K, n_cand)
+        top_idx = np.argpartition(obj, k - 1)[:k]
+
+        t_grp = temperature[group]
+        d_grp = drift[group]
+        off_pred = t_grp + d_grp
+        T_stack = np.vstack([data['predicted'][top_idx], off_pred[None, :]])
+
+        e0 = self._tou_elec_mult(float(getattr(self, 'plan_hour', 12.0)))
+        fut = self._mpc_future_costs(group, T_stack, d_grp, outside, max_flow[group])
+
+        tot_cand = e0 * obj[top_idx] + fut[:k]
+        tot_off = e0 * float(data['off_objective']) + float(fut[k])
+        best_local = int(np.argmin(tot_cand))
+        best = int(top_idx[best_local])
+
+        if tot_off <= float(tot_cand[best_local]):
+            return {
+                'run': 0, 'pressure': 0.0, 'setpoint': 305.0, 'recirc': 0.7,
+                'damper': np.full(group.size, self.MIN_DAMPER), 'conductance': np.zeros(group.size),
+                'supply': np.full(group.size, data['mixed'][best]), 'reheat': np.zeros(group.size),
+            }
+        return {
+            'run': 1, 'pressure': float(data['pressure'][best]), 'setpoint': float(data['setpoint'][best]),
+            'recirc': float(data['recirc'][best]), 'damper': data['dampers'][best].copy(),
+            'conductance': data['conductance'][best].copy(), 'supply': np.full(group.size, data['supply'][best]),
+            'reheat': data['reheat'][best].copy(),
+        }
+
+    def _choose_ahu(self, group, temperature, free, low, high, max_flow, outside, water):
+        # Use our MPC _plain_choice as the primary selector, then apply Arm 3's 2-pass ARX guard on top
+        normal = self._plain_choice(group, temperature, free, low, high, max_flow, outside, water)
+        if normal['run']:
+            self._step_selected_reheat_w += float(np.sum(normal['reheat']))
+        self.required_water_target = max(
+            self.required_water_target,
+            self._required_target(group, temperature, free, low, max_flow, normal),
+        )
+        if (
+            not normal['run']
+            or not self.plan_mode
+            or not self.history
+            or self.arx_observed is None
+            or (self.plan_hour - self.start_hour) % 24.0 >= self.GUARD_FIRST_SERVICE_HOURS
+            or not np.any(self.history[-1]['reheat'][group] > 50.0)
+        ):
+            return normal
+
+        qualified = (
+            self.storage_gate[group]
+            & np.isfinite(self.storage_prefit_error[group])
+            & (self.storage_prefit_error[group] < self.MAX_GUARD_PRIOR_ERROR_K)
+            & (self.history[-1]['reheat'][group] > 50.0)
+        )
+        prediction = self._storage_choice_prediction(group, temperature, normal, outside)
+        shortfall = np.maximum(low[group] - prediction, 0.0)
+        eligible = qualified & np.isfinite(prediction) & (shortfall > self.MIN_GUARD_DISAGREEMENT_K)
+        if not eligible.any():
+            return normal
+
+        original_loss = float(np.sum(shortfall[eligible]))
+        best, best_loss = normal, original_loss
+        cumulative = np.zeros(group.size)
+        best_lift = cumulative.copy()
+        for _ in range(self.REFINEMENT_PASSES):
+            predicted = self._storage_choice_prediction(group, temperature, best, outside)
+            gap = np.maximum(low[group] - predicted, 0.0)
+            storage_response = self.arx_theta[group, 5] / (1.0 + self.arx_theta[group, 1] / 20.0)
+            increment = heating_target_increment(gap, self.theta[group, 5], storage_response, best['conductance'])
+            cumulative = np.where(
+                eligible, np.minimum(cumulative + np.clip(increment, 0.0, self.GUARD_LIMIT_K), self.GUARD_LIMIT_K), 0.0
+            )
+            requested = low.copy()
+            requested[group] = np.minimum(high[group] - 0.05, low[group] + cumulative)
+            candidate = self._plain_choice(group, temperature, free, requested, high, max_flow, outside, water)
+            if not candidate['run']:
+                break
+            revised = self._storage_choice_prediction(group, temperature, candidate, outside)
+            loss = float(np.sum(np.maximum(low[group][eligible] - revised[eligible], 0.0)))
+            if not np.isfinite(loss) or loss >= best_loss - 1e-6:
+                break
+            best, best_loss, best_lift = candidate, loss, cumulative.copy()
+
+        if best is normal:
+            return normal
+
+        self._step_selected_reheat_w += float(np.sum(best['reheat'])) - float(np.sum(normal['reheat']))
+        required_low = low.copy()
+        required_low[group] += best_lift
+        self.required_water_target = max(
+            self.required_water_target,
+            self._required_target(group, temperature, free, required_low, max_flow, best),
+        )
+        return best
+
+
+class NextGenFullMPCPolicy(
+    NextGenMultiStepMPCPolicy,
+    NextGenCalibratedCostPolicy,
+    NextGenBoilerFreeDischargePolicy,
+):
+    """Arm 8b: Full Online Physics MPC (5-Step AHU MPC + Calibrated Cost + Tank Free-Discharge)."""
+
+    name = 'arm8b_mpc_full'
+
+
 NEXTGEN_POLICY_REGISTRY = {
     'arm0_old_base': EmptyDayConsistentPolicy,
     'arm1_air_econ_vac': Tier1AirEconomizerVacancyPolicy,
@@ -1268,6 +1489,9 @@ NEXTGEN_POLICY_REGISTRY = {
     'arm7b_boiler_discharge': NextGenBoilerFreeDischargePolicy,
     'arm7c_tou_precool': NextGenTOUPrecoolPolicy,
     'arm7d_fast_vacancy': NextGenFastVacancyPolicy,
+    'arm8a_mpc_ahu': NextGenMultiStepMPCPolicy,
+    'arm8b_mpc_full': NextGenFullMPCPolicy,
 }
+
 
 
