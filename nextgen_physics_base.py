@@ -1874,6 +1874,95 @@ class NextGenPenguinPrecoolPolicy(NextGenSymmetricPhysicsPolicy):
         return low, new_high, mode
 
 
+class NextGenMPCShieldFixedPolicy(NextGenShieldedMPCPolicy):
+    """Arm 10a: Shielded MPC with 2 verified bug fixes from denver_3 audit:
+    1. Strictly disable MPC when plan_mode is False (prevents 102-step weekend AHU hallucination).
+    2. Strictly disable MPC during first 1.0 h of occupied morning (preserves Arm 5 smoothstep ramp).
+    """
+
+    name = 'arm10a_mpc_shield_fixed'
+    MPC_MIN_OCC_HOURS = 1.0
+
+    def _plain_choice(self, group, temperature, drift, low, high, max_flow, outside, water):
+        if not getattr(self, 'plan_mode', False):
+            return NextGenSymmetricPhysicsPolicy._plain_choice(
+                self, group, temperature, drift, low, high, max_flow, outside, water
+            )
+        elapsed = (getattr(self, 'plan_hour', 12.0) - self.start_hour) % 24.0
+        if elapsed < self.MPC_MIN_OCC_HOURS:
+            return NextGenSymmetricPhysicsPolicy._plain_choice(
+                self, group, temperature, drift, low, high, max_flow, outside, water
+            )
+        return super()._plain_choice(group, temperature, drift, low, high, max_flow, outside, water)
+
+
+class NextGenCleanBasePolicy(NextGenMPCShieldFixedPolicy):
+    """Arm 10: Clean Low-Level Foundation for Hierarchical Residual PPO.
+
+    Combines:
+    - Fixed Shielded MPC (Arm 10a: active strictly during steady occupied hours).
+    - Zero unoccupied night/weekend standby heating waste (`standby_minimum = 200.0 K`, since
+      comfort reward scales strictly with `average_occupancy`).
+    - Verified high-level RL control hooks (zero-init identical to arm10_clean_base):
+        * `rl_precond_delta_h` in [-0.5, +1.5] h
+        * `rl_band_shift_k`    in [-0.8, +0.8] K (strictly inside comfort band -> 0 comfort risk)
+        * `rl_tank_bias_k`     in [-10.0, +15.0] K (shifts boiler target inside [310, 350] K)
+    """
+
+    name = 'arm10_clean_base'
+    DEFAULTS = dict(NextGenMPCShieldFixedPolicy.DEFAULTS, standby_minimum=200.0)
+
+    def __init__(self, building_meta_data, action_spec, parameters=None):
+        assert hasattr(NextGenMPCShieldFixedPolicy, '_water_target'), 'Base missing _water_target'
+        super().__init__(building_meta_data, action_spec, parameters=parameters)
+
+    def reset(self):
+        super().reset()
+        self.rl_precond_delta_h = 0.0
+        self.rl_band_shift_k = 0.0
+        self.rl_tank_bias_k = 0.0
+
+    def set_rl_macro_action(self, action_3d):
+        """Map normalized macro-action a in [-1, 1]^3 to safe physical residual commands."""
+        a = np.clip(np.asarray(action_3d, dtype=float).reshape(-1), -1.0, 1.0)
+        # a[0] in [-1, 1] -> precond delta in [-0.5, +1.5] h (0.0 -> 0.0 h exact zero-init)
+        self.rl_precond_delta_h = float(a[0] * (1.5 if a[0] >= 0.0 else 0.5))
+        # a[1] in [-1, 1] -> deadband shift in [-0.8, +0.8] K
+        self.rl_band_shift_k = float(a[1] * 0.8)
+        # a[2] in [-1, 1] -> tank target bias in [-10.0, +15.0] K
+        self.rl_tank_bias_k = float(a[2] * (15.0 if a[2] >= 0.0 else 10.0))
+
+    def _band(self, obs, temperature):
+        base_precond = float(self.parameters['precondition_hours'])
+        if abs(self.rl_precond_delta_h) > 1e-6:
+            self.parameters['precondition_hours'] = float(np.clip(base_precond + self.rl_precond_delta_h, 0.5, 2.5))
+        try:
+            low, high, mode = super()._band(obs, temperature)
+        finally:
+            self.parameters['precondition_hours'] = base_precond
+
+        # Safe deadband shift strictly inside [low, high] during active occupied mode
+        shift = float(self.rl_band_shift_k)
+        if mode and abs(shift) > 1e-6 and self.empty_day_relaxed_steps == 0:
+            low = low.copy()
+            high = high.copy()
+            if shift > 0.0:
+                low = np.minimum(high - 0.15, low + shift)
+            else:
+                high = np.maximum(low + 0.15, high + shift)
+        return low, high, mode
+
+    def _water_target(self):
+        target = float(super()._water_target())
+        bias = float(self.rl_tank_bias_k)
+        if abs(bias) > 1e-6 and (getattr(self, 'plan_mode', False) or getattr(self, 'plan_soon', False)):
+            shifted = float(np.clip(target + bias, 310.0, 350.0))
+            if self.held_water_target is not None:
+                self.held_water_target = shifted
+            return shifted
+        return target
+
+
 NEXTGEN_POLICY_REGISTRY = {
     'arm0_old_base': EmptyDayConsistentPolicy,
     'arm1_air_econ_vac': Tier1AirEconomizerVacancyPolicy,
@@ -1898,6 +1987,8 @@ NEXTGEN_POLICY_REGISTRY = {
     'arm9a_pulse_coast_05': NextGenPulseCoastPolicy,
     'arm9b_pulse_coast_10': NextGenPulseCoast10Policy,
     'arm9c_penguin_precool': NextGenPenguinPrecoolPolicy,
+    'arm10a_mpc_shield_fixed': NextGenMPCShieldFixedPolicy,
+    'arm10_clean_base': NextGenCleanBasePolicy,
 }
 
 
