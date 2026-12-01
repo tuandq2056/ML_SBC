@@ -138,12 +138,17 @@ class Tier1AirEconomizerVacancyPolicy(FineSupplySearchMixin, EmptyDayConsistentP
     ERROR_THRESHOLD_K = 0.01
     FIXED_MARGIN_FRACTION = 0.5
 
+    def reset(self):
+        super().reset()
+        self._cur_step_empty_relaxed = False
+
     def _eligible_margin_zones(self):
         err = self.model_error
         return np.isfinite(err) & (err >= 0.0) & (err <= self.ERROR_THRESHOLD_K)
 
     def _band(self, obs, temperature):
         prev_empty = self.empty_day_relaxed_steps
+        self._cur_step_empty_relaxed = False
         low, high, mode = super()._band(obs, temperature)
 
         # 1. Floating-point atan2 clock boundary tolerance at EMPTY_CONFIRMATION_HOURS
@@ -155,6 +160,7 @@ class Tier1AirEconomizerVacancyPolicy(FineSupplySearchMixin, EmptyDayConsistentP
                 duration = (self.end_hour - self.start_hour) % 24.0
                 if abs(elapsed - self.EMPTY_CONFIRMATION_HOURS) <= self.CLOCK_TOLERANCE_HOURS and elapsed < duration:
                     self.empty_day_relaxed_steps += 1
+                    self._cur_step_empty_relaxed = True
                     return (
                         np.full(self.n_zones, self.parameters['standby_minimum']),
                         np.full(self.n_zones, self.parameters['standby_maximum']),
@@ -162,6 +168,7 @@ class Tier1AirEconomizerVacancyPolicy(FineSupplySearchMixin, EmptyDayConsistentP
                     )
 
         if self.empty_day_relaxed_steps != prev_empty:
+            self._cur_step_empty_relaxed = True
             return low, high, mode
 
         # 2. Halve fixed comfort padding (0.08 -> 0.04 K) strictly on low-error zones
@@ -1323,7 +1330,7 @@ class NextGenMultiStepMPCPolicy(NextGenSymmetricPhysicsPolicy):
         response = np.maximum(self.theta[group, 5], 0.01)  # K per kW
         cap_cool_w = max_flow_grp * self.AIR_CAPACITY * 10.0
         cap_heat_w = max_flow_grp * self.AIR_CAPACITY * 12.0
-        was_empty = bool(self.plan_mode and self.empty_day_relaxed_steps > 0 and self.step_count > 6)
+        was_empty = bool(self.plan_mode and getattr(self, '_cur_step_empty_relaxed', False) and self.step_count > 6)
 
         T_cur = T_init.copy()
         total_future = np.zeros(n_cand, dtype=float)
@@ -1497,7 +1504,7 @@ class NextGenShieldedMPCPolicy(NextGenMultiStepMPCPolicy):
         air_heat_cap = max_flow_grp * self.AIR_CAPACITY * max(self.MAX_DISCHARGE_K - 293.0, 1.0)
         water_heat_cap = self.WATER_VALVE_CAPACITY * math.sqrt(20.0) * max(float(water) - 293.0, 0.0)
         cap_heat_w = np.minimum(air_heat_cap, water_heat_cap)
-        was_empty = bool(self.plan_mode and self.empty_day_relaxed_steps > 0 and self.step_count > 6)
+        was_empty = bool(self.plan_mode and getattr(self, '_cur_step_empty_relaxed', False) and self.step_count > 6)
 
         T_cur = T_init.copy()
         total_future = np.zeros(n_cand, dtype=float)
@@ -1943,7 +1950,7 @@ class NextGenCleanBasePolicy(NextGenMPCShieldFixedPolicy):
 
         # Safe deadband shift strictly inside [low, high] during active occupied mode
         shift = float(self.rl_band_shift_k)
-        if mode and abs(shift) > 1e-6 and self.empty_day_relaxed_steps == 0:
+        if mode and abs(shift) > 1e-6 and not getattr(self, '_cur_step_empty_relaxed', False):
             low = low.copy()
             high = high.copy()
             if shift > 0.0:

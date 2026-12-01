@@ -31,25 +31,31 @@ from nextgen_boost_policies import (
     NextGenRewardAlignedPolicy,
     _CoolingGuardMixin,
 )
-try:
-    from nextgen_rl_v3 import (
-        PARAM_RL_DIM,
-        STATE_35D_DIM,
-        NextGenParamIQLActor,
-        extract_wall_neighbors_fast,
-    )
-except ImportError:  # pragma: no cover - standalone pure-NumPy mode in /tmp/sbc_mods
-    PARAM_RL_DIM = 3
-    STATE_35D_DIM = 35
-    NextGenParamIQLActor = None
+from nextgen_physics_base import NextGenMPCShieldFixedPolicy
+PARAM_RL_DIM = 3
+STATE_35D_DIM = 35
 
-    def extract_wall_neighbors_fast(zone_map, zone_ids):
+# Lazy PyTorch / nextgen_rl_v3 imports: keep inference 100% torch-free (0 MB / 0 threads)
+torch = None
+
+
+def _lazy_import_torch():
+    global torch
+    if torch is None:
+        try:
+            import torch as _torch
+            torch = _torch
+        except ImportError:  # pragma: no cover
+            torch = None
+    return torch
+
+
+def _extract_wall_neighbors_fast(zone_map, zone_ids):
+    try:
+        from nextgen_rl_v3 import extract_wall_neighbors_fast
+        return extract_wall_neighbors_fast(zone_map, zone_ids)
+    except ImportError:  # pragma: no cover - standalone pure-NumPy mode in /tmp/sbc_mods
         return [[] for _ in zone_ids]
-
-try:
-    import torch
-except ImportError:  # pragma: no cover
-    torch = None
 
 
 class _ApexCoreMixin(_CoolingGuardMixin):
@@ -88,10 +94,11 @@ class _ApexCoreMixin(_CoolingGuardMixin):
             cmd_delta = self._prev_water_cmd - self._prev_water_obs
             obs_delta = water_obs - self._prev_water_obs
             if abs(cmd_delta) >= 3.0:
+                vote_w = 2 if abs(cmd_delta) >= 10.0 else 1
                 if abs(water_obs - self._prev_water_cmd) <= 0.6:
-                    self._ashp_votes += 1
+                    self._ashp_votes += vote_w
                 elif abs(obs_delta) < 0.65 * abs(cmd_delta):
-                    self._tank_lag_votes += 1
+                    self._tank_lag_votes += vote_w
                 if self._tank_lag_votes >= 2 and self._tank_lag_votes > self._ashp_votes:
                     self._is_tank_boiler = True
                 elif self._ashp_votes >= 2 and self._ashp_votes > self._tank_lag_votes:
@@ -116,7 +123,7 @@ class _ApexCoreMixin(_CoolingGuardMixin):
             if self._is_tank_boiler is True:
                 target = min(350.0, max(self.TANK_MIN_HEATING_TARGET_K, req))
             else:
-                target = min(350.0, max(self.MIN_HEATING_TARGET_K, req, observed - self.ACTIVE_DOWNWARD_STEP_K))
+                target = min(350.0, max(self.MIN_HEATING_TARGET_K, req, observed - self.ACTIVE_STEPDOWN_LIMIT_K))
             self.held_water_target = target
             self._prev_water_cmd = float(target)
             return float(target)
@@ -198,7 +205,8 @@ class _ApexParamIQLMixin:
         margin_scale: float = 0.025,
         rl_device=None,
     ):
-        self._rl_dev = rl_device or (torch.device("cpu") if torch is not None else None)
+        _t = _lazy_import_torch()
+        self._rl_dev = rl_device or (_t.device("cpu") if _t is not None else None)
         if param_actors is None:
             self._param_actors = []
         elif isinstance(param_actors, (list, tuple)):
@@ -210,7 +218,7 @@ class _ApexParamIQLMixin:
         super().__init__(building_meta_data, action_spec, parameters)
         self._base_precond_default = float(self.parameters.get("precondition_hours", 1.0))
         self._base_margin_default = float(self.parameters.get("comfort_margin", 0.08))
-        self._wall_nbrs = extract_wall_neighbors_fast(building_meta_data.get("zone_map"), self.zone_ids)
+        self._wall_nbrs = _extract_wall_neighbors_fast(building_meta_data.get("zone_map"), self.zone_ids)
 
     def reset(self):
         super().reset()
@@ -314,7 +322,8 @@ class _ApexParamIQLMixin:
         return np.nan_to_num(np.concatenate([z_mean, z_max, zex4_mean, g_feats, g_ex3]).astype(np.float32), nan=0.0, posinf=5.0, neginf=-5.0)
 
     def _band(self, obs, temperature):
-        if self._param_actors and self._alpha_param > 0.0 and torch is not None and self._rl_eval_step != self.step_count:
+        _t = _lazy_import_torch() if self._param_actors and self._alpha_param > 0.0 else None
+        if self._param_actors and self._alpha_param > 0.0 and _t is not None and self._rl_eval_step != self.step_count:
             self._rl_eval_step = self.step_count
             obs_arr = np.asarray(obs, dtype=float).reshape(-1)
             outside_ahu = np.array([
@@ -322,8 +331,8 @@ class _ApexParamIQLMixin:
                 for index in self.outside_obs
             ])
             s35 = self._compute_live_s35(obs_arr, temperature, outside_ahu)
-            with torch.no_grad():
-                sb = torch.from_numpy(s35).to(self._rl_dev).unsqueeze(0)
+            with _t.no_grad():
+                sb = _t.from_numpy(s35).to(self._rl_dev).unsqueeze(0)
                 preds = np.stack([net(sb).squeeze(0).cpu().numpy() for net in self._param_actors], axis=0)
             u_mean = np.mean(preds, axis=0).astype(np.float32)
             if len(preds) > 1:
@@ -341,8 +350,8 @@ class _ApexParamIQLMixin:
             self._rl_water_headroom_shift_k = float(np.clip(5.5 * float(u_eff[2]), -3.0, 6.5))
         return super()._band(obs, temperature)
 
-    def _select_water_target(self):
-        base_target = super()._select_water_target()
+    def _water_target(self):
+        base_target = super()._water_target()
         if base_target <= 310.05 or abs(self._rl_water_headroom_shift_k) < 1e-5:
             return base_target
         shifted = float(np.clip(base_target + self._rl_water_headroom_shift_k, self.TANK_MIN_HEATING_TARGET_K, 348.0))
@@ -353,7 +362,7 @@ class _ApexParamIQLMixin:
                 or self.last_heating_step == self.step_count
             )
             if heating_now and self.water_observation_valid and np.isfinite(self.water_target_observed):
-                floor_step = max(self.MIN_HEATING_TARGET_K, float(self.water_target_observed) - self.ACTIVE_DOWNWARD_STEP_K)
+                floor_step = max(self.MIN_HEATING_TARGET_K, float(self.water_target_observed) - self.ACTIVE_STEPDOWN_LIMIT_K)
                 shifted = max(shifted, min(float(self.parameters["hot_water_target"]), floor_step))
         self.held_water_target = shifted
         return shifted
@@ -383,9 +392,196 @@ class NextGenApexNoRewParamIQLPolicy(_ApexParamIQLMixin, NextGenCleanApexNoRewBa
     name = "nextgen_apex_norew_param_iql"
 
 
+class NextGenApexV3CleanBasePolicy(
+    _ApexCoreMixin,
+    NextGenRewardAlignedPolicy,
+    NextGenOnlineResidualPolicy,
+    NextGenMPCShieldFixedPolicy,
+):
+    """Apex v3 Clean Base: Apex v2 + Arm 10a Fixed Hard-Comfort-Shielded MPC + Multi-Hour RL Hooks.
+
+    Synthesizes the empirically verified monotonic winners:
+    - Apex v2 (`_ApexCoreMixin` + `NextGenRewardAlignedPolicy` + `NextGenOnlineResidualPolicy`):
+      8-feat online RLS residual learner (5-layer epistemic gate), dynamic TOU/carbon/pump +
+      OAT-aware ASHP COP objective, Tank-vs-ASHP free-discharge, Asymmetric Cold-Safe Smooth
+      Margin [0.032K, 0.080K], Poisson occupancy-gated vacancy, 1-pass 2R2C ARX cooling guard.
+    - Arm 10a (`NextGenMPCShieldFixedPolicy`):
+      5-step vectorized MPC active strictly during steady occupied hours (`plan_mode` and
+      `elapsed >= 1.0h`), strictly under Hard 1-Step Comfort Shield (`pen <= ref_pen + 1e-4`).
+    - Shadow-Price-compliant multi-hour Hierarchical RL hooks (bit-for-bit zero-init identical
+      when all RL residuals are 0.0):
+      * `rl_precond_delta_h` in `[-0.35, +1.0]` h (multi-hour morning startup timing)
+      * `rl_tank_bias_k` in `[-6.0, +10.0]` K (boiler tank storage bias; never breaks 310K idle)
+      * `rl_ahu_band_shift_k` in `[-0.65, +0.65]^K` K (per-AHU safe deadband thermal-mass shift
+        strictly INSIDE `[low, high]` during steady occupied hours -> 0 comfort loosening)
+    """
+
+    name = "apex_v3_mpc_clean"
+    DEFAULTS = dict(NextGenMPCShieldFixedPolicy.DEFAULTS, standby_minimum=200.0)
+
+    def reset(self):
+        super().reset()
+        self.rl_precond_delta_h = 0.0
+        self.rl_tank_bias_k = 0.0
+        self.rl_ahu_band_shift_k = np.zeros(max(self.num_ahus, 1), dtype=float)
+
+    def _tou_gas_ratio(self, hour: float) -> float:
+        if self._is_tank_boiler is False:
+            oat_c = float(getattr(self, "_cur_oat_c", 15.0))
+            ashp_cop = max(1.0, min(3.2 + (oat_c - 7.0) * 0.05, 5.0))
+            return 1.0 / ashp_cop
+        return NextGenMPCShieldFixedPolicy._tou_gas_ratio(hour)
+
+    def set_rl_macro_action(self, plant_action_2d, ahu_band_actions=None):
+        """Apply bounded hierarchical RL residuals under Hard Comfort Shield."""
+        pa = np.clip(np.asarray(plant_action_2d, dtype=float).reshape(-1), -1.0, 1.0)
+        if pa.size >= 1:
+            self.rl_precond_delta_h = float(pa[0] * (1.0 if pa[0] >= 0.0 else 0.35))
+        if pa.size >= 2:
+            self.rl_tank_bias_k = float(pa[1] * (10.0 if pa[1] >= 0.0 else 6.0))
+        if ahu_band_actions is not None:
+            aa = np.clip(np.asarray(ahu_band_actions, dtype=float).reshape(-1), -1.0, 1.0)
+            if aa.size == self.num_ahus:
+                self.rl_ahu_band_shift_k = aa * 0.65
+            elif aa.size == 1:
+                self.rl_ahu_band_shift_k = np.full(max(self.num_ahus, 1), float(aa[0]) * 0.65, dtype=float)
+            elif aa.size > 0:
+                self.rl_ahu_band_shift_k = np.full(max(self.num_ahus, 1), float(np.mean(aa)) * 0.65, dtype=float)
+        else:
+            self.rl_ahu_band_shift_k = np.zeros(max(self.num_ahus, 1), dtype=float)
+
+    def _is_confirmed_weekday(self, obs_arr: np.ndarray) -> bool:
+        """Decode day-of-week from dow_sin_000/dow_cos_000 (Mon=0..Fri=4 < 5, Sat=5/Sun=6)."""
+        ds_idx = self.field_index.get("dow_sin_000")
+        dc_idx = self.field_index.get("dow_cos_000")
+        if ds_idx is None or dc_idx is None:
+            return False
+        if ds_idx >= obs_arr.size or dc_idx >= obs_arr.size:
+            return False
+        s_val = float(obs_arr[ds_idx])
+        c_val = float(obs_arr[dc_idx])
+        if not (np.isfinite(s_val) and np.isfinite(c_val)):
+            return False
+        if abs(s_val) + abs(c_val) < 1e-6:
+            return False
+        rad = math.atan2(s_val, c_val) % (2.0 * math.pi)
+        dow = int(round(rad * 7.0 / (2.0 * math.pi))) % 7
+        return dow < 5
+
+    def _band(self, obs, temperature):
+        base_precond = float(self.parameters["precondition_hours"])
+        eff_precond = base_precond
+        obs_for_band = obs
+        if abs(self.rl_precond_delta_h) > 1e-6:
+            eff_precond = float(np.clip(base_precond + self.rl_precond_delta_h, 0.65, 2.0))
+            self.parameters["precondition_hours"] = eff_precond
+            # Simulator's comfort_mode_soon is fixed at +60 min (05:00 AM).
+            # When RL extends preconditioning beyond 1.0 h (e.g. 04:00-05:00 AM on a confirmed weekday),
+            # activate preconditioning smoothly across the full [start_hour - eff_precond, start_hour] window.
+            if eff_precond > 1.0 + 1e-4 and self.comfort_soon_index is not None:
+                obs_arr = np.asarray(obs, dtype=float).reshape(-1)
+                now_flag = (
+                    bool(obs_arr[self.comfort_now_index] > 0.5)
+                    if self.comfort_now_index is not None and self.comfort_now_index < obs_arr.size
+                    else False
+                )
+                soon_flag = (
+                    bool(obs_arr[self.comfort_soon_index] > 0.5)
+                    if self.comfort_soon_index < obs_arr.size
+                    else False
+                )
+                if not now_flag and not soon_flag and self._is_confirmed_weekday(obs_arr):
+                    hr = self._hour(obs_arr)
+                    remaining = (self.start_hour - hr) % 24.0
+                    if np.isfinite(remaining) and 1.0 < remaining <= eff_precond + 1e-6:
+                        obs_for_band = obs_arr.copy()
+                        obs_for_band[self.comfort_soon_index] = 1.0
+        try:
+            low, high, mode = super()._band(obs_for_band, temperature)
+        finally:
+            self.parameters["precondition_hours"] = base_precond
+
+        # Shadow-Price-compliant per-AHU deadband shift: strictly INSIDE [low, high]
+        # Uses per-step `_cur_step_empty_relaxed` (NOT cumulative `empty_day_relaxed_steps`)
+        if (
+            mode
+            and not getattr(self, "_cur_step_empty_relaxed", False)
+            and np.any(np.abs(self.rl_ahu_band_shift_k) > 1e-6)
+        ):
+            low = low.copy()
+            high = high.copy()
+            for ahu_i, grp in enumerate(self.groups):
+                if not grp.size or ahu_i >= self.rl_ahu_band_shift_k.size:
+                    continue
+                shift = float(self.rl_ahu_band_shift_k[ahu_i])
+                if shift > 1e-6:
+                    low[grp] = np.minimum(high[grp] - 0.15, low[grp] + shift)
+                elif shift < -1e-6:
+                    high[grp] = np.maximum(low[grp] + 0.15, high[grp] + shift)
+        return low, high, mode
+
+    def _water_target(self):
+        target = float(super()._water_target())
+        bias = float(self.rl_tank_bias_k)
+        if abs(bias) <= 1e-6:
+            return target
+        # Never break 310K zero-burner free-coasting unless pre-charging cold morning or actively heating
+        cold_precharge_ok = (
+            getattr(self, "plan_soon", False)
+            and not getattr(self, "plan_mode", False)
+            and float(getattr(self, "_cur_oat_c", 15.0)) < 13.0
+            and bias > 0.0
+        )
+        if target <= 310.05 and not cold_precharge_ok:
+            return target
+        min_floor = self.TANK_MIN_HEATING_TARGET_K if self._is_tank_boiler is True else self.MIN_HEATING_TARGET_K
+        if target <= 310.05:
+            shifted = float(np.clip(318.0 + bias, 310.0, 348.0))
+        else:
+            req = float(
+                np.clip(
+                    self.required_water_target if np.isfinite(self.required_water_target) else 350.0,
+                    310.0,
+                    350.0,
+                )
+            )
+            observed = float(np.clip(self.water_target_observed, 310.0, 350.0))
+            heating_now = (
+                self._step_selected_reheat_w > 10.0
+                or req > 310.05
+                or self.last_heating_step == self.step_count
+            )
+            # Hard Comfort Shield on active heating coils: never drop below required_water_target
+            # on tankless ASHP or when a tank boiler does not have surplus stored heat above req.
+            coil_floor = min_floor
+            if heating_now and req > 310.05:
+                if self._is_tank_boiler is not True or observed <= req + 1.0:
+                    coil_floor = max(min_floor, min(req, 348.0))
+            shifted = float(np.clip(target + bias, coil_floor, 348.0))
+            if self._is_tank_boiler is not True and heating_now:
+                if self.water_observation_valid and np.isfinite(self.water_target_observed):
+                    floor_step = max(
+                        self.MIN_HEATING_TARGET_K,
+                        float(self.water_target_observed) - self.ACTIVE_STEPDOWN_LIMIT_K,
+                    )
+                    shifted = max(shifted, min(float(self.parameters["hot_water_target"]), floor_step))
+        self.held_water_target = shifted
+        self._prev_water_cmd = shifted
+        return shifted
+
+
+class NextGenApexV3FrostSafeBasePolicy(NextGenApexV3CleanBasePolicy):
+    """Conservative variant of Apex v3 keeping `standby_minimum = 274.0 K`."""
+
+    name = "apex_v3_mpc_s274"
+    DEFAULTS = dict(NextGenMPCShieldFixedPolicy.DEFAULTS, standby_minimum=274.0)
+
+
 APEX_REGISTRY = {
     "apex_base_clean": NextGenCleanApexBasePolicy,
     "apex_norew_clean": NextGenCleanApexNoRewBasePolicy,
+    "apex_v3_mpc_clean": NextGenApexV3CleanBasePolicy,
+    "apex_v3_mpc_s274": NextGenApexV3FrostSafeBasePolicy,
     "apex_plus_param_iql": NextGenApexParamIQLPolicy,
     "apex_norew_plus_param_iql": NextGenApexNoRewParamIQLPolicy,
 }

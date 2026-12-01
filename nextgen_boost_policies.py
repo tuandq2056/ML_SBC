@@ -76,8 +76,10 @@ class NextGenRewardAlignedPolicy(NextGenSymmetricPhysicsPolicy):
         gas = reheat.sum(axis=1)
         old_ratio = float(self.parameters["gas_cost_ratio"])
         if getattr(self, "_is_tank_boiler", None) is False:
-            # Electric ASHP (nominal COP ~ 3.2): marginal electricity per thermal watt
-            dyn_ratio = 1.0 / 3.2
+            # Electric ASHP dynamic COP matching simulator/air_source_heat_pump.py (3.2 @ 7C, +/-0.05/C, [1, 5])
+            oat_c = float(outside) - 273.15
+            ashp_cop = max(1.0, min(3.2 + (oat_c - 7.0) * 0.05, 5.0))
+            dyn_ratio = 1.0 / ashp_cop
         else:
             hour = getattr(self, "plan_hour", self.start_hour)
             dyn_ratio = exact_dynamic_gas_cost_ratio(hour, is_weekday=bool(getattr(self, "plan_mode", True)))

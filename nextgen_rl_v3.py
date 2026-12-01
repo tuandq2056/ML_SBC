@@ -843,8 +843,8 @@ class NextGenRLMixin:
 
         return super()._band(obs, temperature)
 
-    def _select_water_target(self):
-        base_target = super()._select_water_target()
+    def _water_target(self):
+        base_target = super()._water_target()
         # NEVER disturb 310.0 K zero-burner free-coasting when building has zero heating demand!
         if base_target <= 310.05 or abs(self._rl_water_headroom_shift_k) < 1e-5:
             return base_target
@@ -855,7 +855,7 @@ class NextGenRLMixin:
             or self.last_heating_step == self.step_count
         )
         if heating_now and self.water_observation_valid and np.isfinite(self.water_target_observed):
-            floor_step = max(self.MIN_HEATING_TARGET_K, float(self.water_target_observed) - self.ACTIVE_DOWNWARD_STEP_K)
+            floor_step = max(self.MIN_HEATING_TARGET_K, float(self.water_target_observed) - self.ACTIVE_STEPDOWN_LIMIT_K)
             shifted = max(shifted, min(float(self.parameters["hot_water_target"]), floor_step))
         self.held_water_target = shifted
         return shifted
@@ -872,6 +872,9 @@ class NextGenRLMixin:
 
         obj = data["objective"]
         best_base = int(np.argmin(obj))
+        # Never override an OFF base decision into turning the AHU ON (prevents cold-weather gas spikes!)
+        if float(data["off_objective"]) <= float(obj[best_base]):
+            return data
         pred = data["predicted"]
         lo = low[group][None, :]
         hi = high[group][None, :]
@@ -896,6 +899,15 @@ class NextGenRLMixin:
         energy_ok = (reheat_sum <= base_reheat + 15.0) & (plant_cost <= base_plant + 25.0)
         recovery_ok = improves_comfort & (plant_cost <= base_plant + 180.0)
         safe_mask = comfort_ok & (energy_ok | recovery_ok)
+
+        # 3) Cold-Weather 1-Step Reheat Trust-Region (OAT < 2 C):
+        #    Strictly lock d_gas <= 20 W and forbid dropping recirculation below base
+        #    so AHU-Twin-IQL can never pull extra freezing outdoor air and explode gas reheat
+        #    on extreme-cold buildings like B1/fairbanks_1.
+        if float(outside) < 275.15:
+            recirc_b_guard = float(data["recirc"][best_base])
+            safe_mask = safe_mask & (reheat_sum <= base_reheat + 20.0) & (data["recirc"] >= recirc_b_guard - 0.05)
+
         if int(np.sum(safe_mask)) <= 1:
             return data
 
