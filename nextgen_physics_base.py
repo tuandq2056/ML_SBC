@@ -553,7 +553,7 @@ class Tier3RefinedARXRecoveryPolicy(Tier2HydraulicDemandWaterPolicy):
     def _learn(self, observed):
         reference = self.reference_observer
         reference.previous_observed = None if self.previous_observed is None else self.previous_observed.copy()
-        reference.history = deque((copy.deepcopy(entry) for entry in self.history), maxlen=3)
+        reference.history = deque(self.history, maxlen=3)
         reference.slow_temperature = self.slow_temperature.copy()
         reference._learn(observed)
         self.reference_prefit_error = reference.model_error.copy()

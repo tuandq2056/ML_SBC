@@ -42,6 +42,16 @@ for _k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXP
 os.environ.setdefault("WRAPT_DISABLE_EXTENSIONS", "true")
 
 from nextgen_apex_hybrid import NextGenApexV3CleanBasePolicy
+try:
+    from nextgen_crown_v4 import NextGenCrownV4Policy
+except ImportError:  # pragma: no cover - backward compatibility with 5-module apex_v3 bundles
+    NextGenCrownV4Policy = None
+
+BASE_POLICY_MAP = {
+    "apex_v3": NextGenApexV3CleanBasePolicy,
+}
+if NextGenCrownV4Policy is not None:
+    BASE_POLICY_MAP["crown_v4"] = NextGenCrownV4Policy
 
 # Entity-factored fixed physical dimensions (building-size agnostic)
 ZONE_FEAT_DIM = 10
@@ -379,20 +389,90 @@ class HierarchicalRLInferencePolicy(NextGenApexV3CleanBasePolicy):
         return super().get_action(flat_obs)
 
 
+if NextGenCrownV4Policy is not None:
+    class CrownV4HierarchicalRLPolicy(NextGenCrownV4Policy):
+        """Deployable Pure-NumPy Entity-Factored Hierarchical RL Policy on NextGen Crown v4 Base (0 PyTorch).
+
+        Combines:
+        - Low-level 5-min `NextGenCrownV4Policy` (`2R2C ARX` + `Online 8-Feat RLS` + `CtrlY` Group RLS +
+          `262 K` deep setback + `-8 K` drift clip + 5% Economizer + Hot-Night Gentle Ramp + 0.80 response prior +
+          True Zero-Burner `310 K` Free-Coast + Tank-vs-ASHP + 5-step Hard-Shielded MPC).
+        - High-level `EntityFactoredNumpyActor` (`zone_net` + `ahu_net` + `plant_net`, `< 100 KB`, `0 torch`)
+          evaluated once every `macro_steps` (`6..12` steps = `30..60` min) strictly under Hard Comfort Shield
+          and Zero-Init Identity.
+        """
+
+        name = "crown_v4_hierarchical_ppo"
+        WEIGHTS_DICT: dict | None = None
+        DEFAULT_MACRO_STEPS: int = MACRO_STEPS
+
+        def __init__(
+            self,
+            building_meta_data,
+            action_spec=None,
+            parameters=None,
+            weights: dict | None = None,
+            macro_steps: int | None = None,
+        ):
+            w = weights if weights is not None else self.WEIGHTS_DICT
+            self._actor = EntityFactoredNumpyActor(w) if w is not None else None
+            if macro_steps is not None:
+                self._macro_steps = max(1, int(macro_steps))
+            elif self._actor is not None:
+                self._macro_steps = max(1, int(self._actor.macro_steps))
+            else:
+                self._macro_steps = max(1, int(self.DEFAULT_MACRO_STEPS))
+            super().__init__(building_meta_data, action_spec, parameters=parameters)
+
+        def reset(self):
+            super().reset()
+            self._macro_step_idx = 0
+            self._prev_oat_c = None
+
+        def get_action(self, obs):
+            flat_obs = np.asarray(obs, dtype=float).reshape(-1)
+            if self._actor is not None and (self._macro_step_idx % self._macro_steps == 0):
+                st, self._prev_oat_c = extract_entity_macro_state(
+                    self, flat_obs, self._prev_oat_c, macro_steps=self._macro_steps
+                )
+                p_act, a_act = self._actor.act(st)
+                self.set_rl_macro_action(p_act, a_act)
+            self._macro_step_idx += 1
+            return super().get_action(flat_obs)
+else:  # pragma: no cover
+    CrownV4HierarchicalRLPolicy = None
+
+
 def _rollout_worker(args):
-    """Collect one multi-day trajectory on `NextGenApexV3CleanBasePolicy` in a worker process."""
-    (
-        scen_dir_str,
-        repo_str,
-        data_root_str,
-        weights_np,
-        log_std_plant_np,
-        log_std_ahu_np,
-        n_steps,
-        macro_steps,
-        deterministic,
-        seed,
-    ) = args
+    """Collect one multi-day trajectory on the configured Base (`crown_v4` or `apex_v3`) in a worker process."""
+    if len(args) == 11:
+        (
+            scen_dir_str,
+            repo_str,
+            data_root_str,
+            weights_np,
+            log_std_plant_np,
+            log_std_ahu_np,
+            n_steps,
+            macro_steps,
+            deterministic,
+            seed,
+            base_policy_key,
+        ) = args
+    else:
+        (
+            scen_dir_str,
+            repo_str,
+            data_root_str,
+            weights_np,
+            log_std_plant_np,
+            log_std_ahu_np,
+            n_steps,
+            macro_steps,
+            deterministic,
+            seed,
+        ) = args
+        base_policy_key = "crown_v4"
     for p in [data_root_str, repo_str]:
         if p and p not in sys.path:
             sys.path.insert(0, p)
@@ -410,7 +490,8 @@ def _rollout_worker(args):
     bldg_meta = create_building_meta_data(env, sc_path)
     aspec = env.action_spec()
 
-    pol = NextGenApexV3CleanBasePolicy(bldg_meta, aspec)
+    base_cls = BASE_POLICY_MAP.get(str(base_policy_key), NextGenCrownV4Policy)
+    pol = base_cls(bldg_meta, aspec)
     actor = EntityFactoredNumpyActor(weights_np) if weights_np is not None else None
     std_p = (
         np.exp(np.clip(np.asarray(log_std_plant_np, dtype=np.float32), -3.5, -0.3))
@@ -695,8 +776,9 @@ def train_hierarchical_ppo(
     fold_id: int = 1,
     seed: int = 42,
     out_weights: Path | None = None,
+    base_policy: str = "crown_v4",
 ):
-    """Train Entity-Factored Hierarchical Residual PPO on `NextGenApexV3CleanBasePolicy`."""
+    """Train Entity-Factored Hierarchical Residual PPO on `NextGenCrownV4Policy` (or `apex_v3`)."""
     import torch
     import torch.nn as nn
 
@@ -709,9 +791,11 @@ def train_hierarchical_ppo(
     EntityFactoredActorCritic = _build_entity_actor_critic_cls()
     all_scens = sorted([p.parent for p in (data_root / "smart_buildings" / "training_scenarios").rglob("config.gin")])
     train_scens, val_scens = _select_train_val_scenarios(all_scens, split_mode=split_mode, fold_id=fold_id)
+    base_key = str(base_policy)
+    base_cls = BASE_POLICY_MAP.get(base_key, NextGenCrownV4Policy)
 
     print(
-        f"Entity-Factored Hierarchical PPO (Apex v3 Base) | device={device} | split={split_mode}(f{fold_id}) "
+        f"Entity-Factored Hierarchical PPO (Base={base_cls.name}) | device={device} | split={split_mode}(f{fold_id}) "
         f"| train={len(train_scens)} scens | val={len(val_scens)} scens | hold={macro_steps} steps ({macro_steps*5}m)",
         flush=True,
     )
@@ -725,11 +809,11 @@ def train_hierarchical_ppo(
     if out_weights is None:
         out_weights = repo_dir / "hierarchical_ppo_weights.json"
 
-    # Iteration-0 deterministic baseline eval (`NextGenApexV3CleanBasePolicy`)
+    # Iteration-0 deterministic baseline eval
     t0 = time.time()
     with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
         base_tasks = [
-            (str(s), str(repo_dir), str(data_root), None, None, None, n_steps, macro_steps, True, 0)
+            (str(s), str(repo_dir), str(data_root), None, None, None, n_steps, macro_steps, True, 0, base_key)
             for s in val_scens
         ]
         base_res = list(ex.map(_rollout_worker, base_tasks))
@@ -737,7 +821,7 @@ def train_hierarchical_ppo(
     best_val = base_val
     # Always write valid Zero-Init weights so downstream inference never lacks a file
     out_weights.write_text(json.dumps(best_weights, separators=(",", ":")), encoding="utf-8")
-    print(f"[Iter 00 | BASE apex_v3_mpc_clean] val_mean_{n_steps} = {base_val:.4f} ({time.time()-t0:.1f}s)", flush=True)
+    print(f"[Iter 00 | BASE {base_cls.name}] val_mean_{n_steps} = {base_val:.4f} ({time.time()-t0:.1f}s)", flush=True)
     for r in base_res:
         print(f"    {r['scenario']:30s}: {r['total_r']:8.4f}", flush=True)
 
@@ -770,7 +854,7 @@ def train_hierarchical_ppo(
         lsp_np = model.log_std_plant.detach().cpu().numpy()
         lsa_np = float(model.log_std_ahu.detach().cpu().item())
         tasks = [
-            (str(s), str(repo_dir), str(data_root), w_np, lsp_np, lsa_np, n_steps, macro_steps, False, seed + it * 100 + i)
+            (str(s), str(repo_dir), str(data_root), w_np, lsp_np, lsa_np, n_steps, macro_steps, False, seed + it * 100 + i, base_key)
             for i, s in enumerate(batch_scens)
         ]
 
@@ -863,7 +947,7 @@ def train_hierarchical_ppo(
             w_eval = model.export_numpy()
             with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
                 val_tasks = [
-                    (str(s), str(repo_dir), str(data_root), w_eval, None, None, n_steps, macro_steps, True, 0)
+                    (str(s), str(repo_dir), str(data_root), w_eval, None, None, n_steps, macro_steps, True, 0, base_key)
                     for s in val_scens
                 ]
                 val_res = list(ex.map(_rollout_worker, val_tasks))
@@ -873,7 +957,7 @@ def train_hierarchical_ppo(
             losses = sum(1 for r, b in zip(val_res, base_res) if r["total_r"] < b["total_r"] - 1e-5)
             print(
                 f"  >>> VAL OOF ({len(val_scens)} unseen scens): {val_mean:.4f} "
-                f"| gain_vs_apex_v3={gain_vs_base:+.4f} | W/L={wins}/{losses}",
+                f"| gain_vs_{base_cls.name}={gain_vs_base:+.4f} | W/L={wins}/{losses}",
                 flush=True,
             )
             if val_mean > best_val + 1e-6:
@@ -895,6 +979,7 @@ if __name__ == "__main__":
     ap.add_argument("--lr", type=float, default=3e-4)
     ap.add_argument("--split", choices=["building_fold", "scenario"], default="building_fold")
     ap.add_argument("--fold", type=int, default=1)
+    ap.add_argument("--base-policy", choices=["crown_v4", "apex_v3"], default="crown_v4")
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
     train_hierarchical_ppo(
@@ -908,4 +993,5 @@ if __name__ == "__main__":
         split_mode=args.split,
         fold_id=args.fold,
         seed=args.seed,
+        base_policy=args.base_policy,
     )
