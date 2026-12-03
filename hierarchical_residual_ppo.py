@@ -1,29 +1,29 @@
-"""Entity-Factored Hierarchical Residual PPO on NextGen Apex v3 Clean Base.
+"""Entity-Factored Active-Masked Hierarchical Residual RL (2-Stage: Snapshot Warm-Start + Masked PPO).
 
-Architecture (inspired by alexchilton Residual PPO + Shadow Price Theorem):
-- Low-level 5-min controller: `NextGenApexV3CleanBasePolicy` (`Apex v2` + `Arm 10a Fixed
-  Hard-Comfort-Shielded MPC` + `boost3` Test-Time Online Self-Supervised Thermal Residual RLS).
-  Zero `Data v3` distribution shift: trained strictly on-policy directly on the new Base.
-- High-level Entity-Factored RL agent (`hold = 6..12` steps = 30-60 min macro-steps):
-  * `zone_net` (shared across arbitrary `Z` zones): encodes per-zone physical state
-    (comfort margins, slab thermal-mass gradient `T_slow - T`, free drift, OAT gradient,
-    online response, model error, floor area, online RLS residual, out-of-band flag) with
-    permutation-invariant `[mean, max]` pooling per AHU and globally.
-  * `ahu_net` (shared across arbitrary `K` AHUs): combines per-AHU weather/load features
-    with pooled `zone_net` embeddings -> per-AHU safe deadband thermal-mass shift
-    `band_shift_k[k] in [-0.65, +0.65] K` strictly INSIDE `[low, high]` (Hard Comfort Shield).
-  * `plant_net` (building-level multi-hour scheduler): combines tank/TOU/carbon/schedule
-    features with pooled `zone_net` + `ahu_net` embeddings -> `[precond_delta_h, tank_bias_k]`
-    (never disturbs 310 K zero-burner free-coasting when idle).
-- Zero-Init actor heads -> Iteration 0 is bit-for-bit `0.000000` identical to Clean Base.
-- Climate-normalized Reward & GAE Advantage (prevents extreme-magnitude Fairbanks from
-  drowning mild climates) + Leak-free Building-Disjoint OOF Validation (Material-Balanced 3-Fold).
-- Exports compact (~90 KB) pure-NumPy weights (`EntityFactoredNumpyActor`) for zero-PyTorch,
-  sub-millisecond Kaggle 9h submission inference.
+Designed for `NextGenCrownV4Policy` (Public LB `0.00971`) grounded in the 4-table Kaggle Verification Audit:
+- Low-level 5-min controller: `NextGenCrownV4Policy` (`2R2C ARX` + `Online 8-Feat RLS` + `CtrlY` Group RLS +
+  `262 K` setback + `-8 K` drift clip + 5% Economizer + Hot-Night Gentle Ramp + `0.80` response prior +
+  True Zero-Burner `310 K` Free-Coast + Tank-vs-ASHP + `5-Step Hard-Shielded MPC`).
+- High-level Supervisory Layer 3 (`hold = 6` steps = 30 min, 100% Pure-NumPy `< 100 KB`, `0 PyTorch` at inference):
+  * `zone_net` (`Z x 10 -> 24`): per-zone comfort margins, `T_slow - T`, `free_drift`, `OAT - T`, `theta[:, 5]`,
+    `model_error`, `log(area)`, online RLS residual, violation flag, `[mean, max]` pooled per AHU & globally.
+  * `ahu_net` (`K x 9 + 48 -> 32 -> 1`): includes `CtrlY` group convergence (`_n_heat`, `_ctrly_heat_rate`,
+    `_y_started`) -> outputs positive-Oracle **Internal-Margin & EOD Coast Relaxation** `rl_ahu_relax_k in [0, 1]^K`
+    (eliminating the always-negative band-squeezing axis proven `-0.007..-0.018` in `[BANG 3B]`).
+  * `plant_net` (`16 + 48 + 64 -> 48 -> 32 -> 2`): includes true weekday flag, weekend-corrected TOU price (`0` on
+    Sat/Sun), and realized pump differential pressure `_last_pump_dp` -> outputs `[rl_precond_delta_h, rl_tank_bias_k]`.
+- **Active Action Masking (`compute_active_masks`)**: zeros out inactive actions during rollout & inference AND
+  masks inactive dimensions out of PPO `log_prob` / `entropy`, eliminating the 70-85% dead-step gradient noise.
+- **2-Stage Training Pipeline**:
+  * Stage 1: Leak-free Snapshot Counterfactual Oracle Warm-Start on training buildings (learns opposite-sign
+    `P1 +0.5h` vs `P2 -0.35h` preconditioning, high-pump-dp `tank +10K`, and calm-afternoon/EOD `relax` in minutes).
+  * Stage 2: Active-Masked On-Policy Clipped PPO with Climate-Normalized GAE on continuous multi-day rollouts.
 """
 from __future__ import annotations
 
 import argparse
+import copy
+import gc
 import json
 import math
 import multiprocessing
@@ -31,7 +31,7 @@ import os
 import random
 import sys
 import time
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -41,10 +41,15 @@ for _k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXP
     os.environ.setdefault(_k, "1")
 os.environ.setdefault("WRAPT_DISABLE_EXTENSIONS", "true")
 
+try:
+    from scipy.sparse.linalg import SuperLU as _SuperLU
+except Exception:  # pragma: no cover
+    _SuperLU = None
+
 from nextgen_apex_hybrid import NextGenApexV3CleanBasePolicy
 try:
     from nextgen_crown_v4 import NextGenCrownV4Policy
-except ImportError:  # pragma: no cover - backward compatibility with 5-module apex_v3 bundles
+except ImportError:  # pragma: no cover
     NextGenCrownV4Policy = None
 
 BASE_POLICY_MAP = {
@@ -53,32 +58,31 @@ BASE_POLICY_MAP = {
 if NextGenCrownV4Policy is not None:
     BASE_POLICY_MAP["crown_v4"] = NextGenCrownV4Policy
 
-# Entity-factored fixed physical dimensions (building-size agnostic)
+# Entity-factored v3 physical dimensions (building-size agnostic)
 ZONE_FEAT_DIM = 10
 ZONE_EMB_DIM = 24
-AHU_RAW_DIM = 6
-AHU_IN_DIM = AHU_RAW_DIM + 2 * ZONE_EMB_DIM  # 6 + 48 = 54
+AHU_RAW_DIM = 9                                       # 6 weather/load + 3 CtrlY group states
+AHU_IN_DIM = AHU_RAW_DIM + 2 * ZONE_EMB_DIM           # 9 + 48 = 57
 AHU_EMB_DIM = 32
-PLANT_RAW_DIM = 14
-PLANT_IN_DIM = PLANT_RAW_DIM + 2 * ZONE_EMB_DIM + 2 * AHU_EMB_DIM  # 14 + 48 + 64 = 126
+PLANT_RAW_DIM = 16                                    # 14 base + is_weekday + pump_dp_norm (with weekend-true TOU)
+PLANT_IN_DIM = PLANT_RAW_DIM + 2 * ZONE_EMB_DIM + 2 * AHU_EMB_DIM  # 16 + 48 + 64 = 128
 PLANT_HID1_DIM = 48
 PLANT_HID2_DIM = 32
 PLANT_ACT_DIM = 2
-MACRO_STEPS = 6  # Default 30 min hold (configurable 6..12 steps = 30..60 min)
+MACRO_STEPS = 6  # Default 30 min hold (6..12 steps = 30..60 min)
 
-# Legacy constants preserved for compatibility with older tooling
+# Legacy constants preserved for compatibility
 STATE_DIM = 24
 ACT_DIM = 3
 HIDDEN_DIM = 64
 
-# Material-Balanced 3-Fold unseen-building splits (from EXPERIMENTS.md)
+# Material-Balanced 3-Fold unseen-building splits
 MATERIAL_BALANCED_FOLDS = {
     0: {"building_train_1", "building_train_7"},
-    1: {"building_train_2", "building_train_5"},  # Default Holdout Split
+    1: {"building_train_2", "building_train_5"},  # Default Holdout Split (2 unseen buildings = 10 scenarios)
     2: {"building_train_4", "building_train_8"},
 }
 
-# Exact PG&E TOU weekday electricity prices (cents/kWh) and SVL carbon rates (kg/MWh)
 _TOU_ELEC = np.array([
     16, 16, 16, 16, 16, 16, 18, 18, 18, 18, 18, 18,
     20, 20, 20, 20, 20, 20, 20, 16, 16, 16, 16, 16,
@@ -94,17 +98,72 @@ def _safe_float(val: float, fallback: float = 0.0) -> float:
     return float(val) if np.isfinite(val) else fallback
 
 
+def compute_active_masks(pol: NextGenApexV3CleanBasePolicy, obs_arr: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Compute binary physical active masks `(mask_plant_2d, mask_ahu_K)` in `{0.0, 1.0}`.
+
+    Ensures RL neither injects exploration noise nor accumulates dead `log_prob` gradients on
+    time steps where an actuator hook is physically a no-op.
+    """
+    n_ahus = max(int(pol.num_ahus), 1)
+    mode = bool(pol.comfort_now_index is not None and obs_arr[pol.comfort_now_index] > 0.5)
+    soon = bool(pol.comfort_soon_index is not None and obs_arr[pol.comfort_soon_index] > 0.5)
+    is_wkday = bool(pol._is_confirmed_weekday(obs_arr)) if hasattr(pol, "_is_confirmed_weekday") else True
+
+    hr = _safe_float(pol._hour(obs_arr), (pol.start_hour + pol.step_count / 12.0) % 24.0)
+    rem_open = (pol.start_hour - hr) % 24.0
+    elapsed = (hr - pol.start_hour) % 24.0
+    rem_close = (pol.end_hour - hr) % 24.0
+
+    outside_ahu = np.array([
+        pol._temperature(obs_arr, i, "outside_air_temperature_sensor", 290.0)
+        for i in pol.outside_obs
+    ], dtype=np.float64)
+    oat_c = (float(np.mean(outside_ahu)) - 273.15) if outside_ahu.size else float(getattr(pol, "_cur_oat_c", 15.0))
+
+    # 1. mask_p[0] (`rl_precond_delta_h`): active strictly in pre-dawn weekday window before CtrlY locks all groups
+    y_started = getattr(pol, "_y_started", None)
+    all_started = bool(y_started is not None and len(y_started) > 0 and np.all(y_started))
+    precond_active = (
+        (not mode)
+        and (
+            (is_wkday and (1.0 < rem_open <= 4.5) and (not all_started))
+            or (soon and (rem_open > 0.25))
+        )
+    )
+
+    # 2. mask_p[1] (`rl_tank_bias_k`): active strictly when heating plant is active or cold morning precharge
+    pump_dp = float(getattr(pol, "_last_pump_dp", 0.0))
+    last_reheat = float(np.sum(pol.history[-1]["reheat"])) if getattr(pol, "history", None) else 0.0
+    recent_heat = (pol.step_count - getattr(pol, "last_heating_step", -999)) <= 6
+    tank_active = (
+        (mode and (pump_dp > 0.05 or last_reheat > 10.0 or recent_heat or oat_c < 8.0))
+        or (soon and (not mode) and oat_c < 13.0)
+    )
+    mask_p = np.array([1.0 if precond_active else 0.0, 1.0 if tank_active else 0.0], dtype=np.float32)
+
+    # 3. mask_a[k] (`rl_ahu_relax_k` / `ahu_net`): active strictly during settled occupied / EOD on non-violating groups
+    mask_a = np.zeros(n_ahus, dtype=np.float32)
+    empty_relaxed = bool(getattr(pol, "_cur_step_empty_relaxed", False))
+    if mode and (not empty_relaxed) and (elapsed >= 1.0 or (0.0 < rem_close <= 0.75)):
+        zt = pol._zone_temperatures(obs_arr)
+        cb_lo, cb_hi = float(pol.comfort_band[0]), float(pol.comfort_band[1])
+        for k in range(n_ahus):
+            grp = pol.groups[k] if k < len(pol.groups) else np.empty(0, dtype=int)
+            if grp.size and zt.size:
+                tg = zt[grp]
+                if not bool(np.any((tg < cb_lo) | (tg > cb_hi))):
+                    mask_a[k] = 1.0
+
+    return mask_p, mask_a
+
+
 def extract_entity_macro_state(
     pol: NextGenApexV3CleanBasePolicy,
     obs_arr: np.ndarray,
     prev_oat_c: float | None,
     macro_steps: int = MACRO_STEPS,
-) -> tuple[dict[str, np.ndarray], float]:
-    """Extract building-agnostic entity-factored state `(zone_x, ahu_x, plant_x, groups)`.
-
-    Uses strictly fixed physical scaling constants (no running statistics) so unseen
-    buildings with arbitrary `N_zones` and `N_ahus` share identical physical coordinates.
-    """
+) -> tuple[dict[str, Any], float]:
+    """Extract building-agnostic entity-factored v3 state `(zone_x, ahu_x, plant_x, groups)`."""
     zt = pol._zone_temperatures(obs_arr)
     n_zones = max(int(pol.n_zones), 1)
     n_ahus = max(int(pol.num_ahus), 1)
@@ -123,6 +182,7 @@ def extract_entity_macro_state(
 
     mode = 1.0 if (pol.comfort_now_index is not None and obs_arr[pol.comfort_now_index] > 0.5) else 0.0
     soon = 1.0 if (pol.comfort_soon_index is not None and obs_arr[pol.comfort_soon_index] > 0.5) else 0.0
+    is_wkday = bool(pol._is_confirmed_weekday(obs_arr)) if hasattr(pol, "_is_confirmed_weekday") else True
 
     # --- 1. Per-zone physical features (Z, 10) ---
     if zt.size:
@@ -138,7 +198,6 @@ def extract_entity_macro_state(
         resp = np.asarray(pol.theta[:, 5], dtype=np.float64)
         err = np.where(np.isfinite(pol.model_error), np.maximum(pol.model_error, 0.0), 0.05)
         area_log = np.log1p(np.clip(pol.zone_area, 0.0, 1e5)) / 5.0
-        # Test-time online RLS residual contribution (0.0 at t=0 or before warmup)
         ol_corr = np.zeros_like(zt)
         if hasattr(pol, "_ol_cur_feat") and pol._ol_cur_feat is not None and hasattr(pol, "_online_predict"):
             try:
@@ -163,9 +222,13 @@ def extract_entity_macro_state(
         zone_x = np.zeros((1, ZONE_FEAT_DIM), dtype=np.float32)
     zone_x = np.clip(np.nan_to_num(zone_x, nan=0.0, posinf=5.0, neginf=-5.0), -5.0, 5.0)
 
-    # --- 2. Per-AHU physical features (K, 6) ---
+    # --- 2. Per-AHU physical + CtrlY convergence features (K, 9) ---
     ahu_x = np.zeros((n_ahus, AHU_RAW_DIM), dtype=np.float32)
     groups_clean: list[np.ndarray] = []
+    n_heat_arr = getattr(pol, "_n_heat", None)
+    y_started_arr = getattr(pol, "_y_started", None)
+    y_min_h = max(1, int(pol.parameters.get("y_min_heat", 8))) if hasattr(pol, "parameters") else 8
+
     for k in range(n_ahus):
         grp = pol.groups[k] if k < len(pol.groups) else np.empty(0, dtype=int)
         groups_clean.append(np.asarray(grp, dtype=np.int64))
@@ -180,6 +243,19 @@ def extract_entity_macro_state(
             mean_tg = 295.0
             max_cool = 0.0
             max_heat = 0.0
+
+        # CtrlY state: linearly separates Day-1 cold-start (-1.0) vs Learned CtrlY (+1.0)
+        if n_heat_arr is not None and k < len(n_heat_arr):
+            nh = int(n_heat_arr[k])
+            ctrly_conv = 1.0 if nh >= y_min_h else (float(nh) / float(y_min_h) - 1.0)
+        else:
+            ctrly_conv = -1.0
+        if hasattr(pol, "_ctrly_heat_rate") and k < len(getattr(pol, "_heat_w", [])):
+            hrate_norm = (float(pol._ctrly_heat_rate(k, mean_tg, ok_k)) - 0.5) / 1.5
+        else:
+            hrate_norm = 0.0
+        yst_flag = 1.0 if (y_started_arr is not None and k < len(y_started_arr) and bool(y_started_arr[k])) else 0.0
+
         ahu_x[k] = np.array([
             (ok_c - 15.0) / 20.0,
             d_oat / 3.0,
@@ -187,10 +263,13 @@ def extract_entity_macro_state(
             max_cool / 5.0,
             max_heat / 5.0,
             math.log1p(float(grp.size)) / 4.0,
+            ctrly_conv,
+            hrate_norm,
+            yst_flag,
         ], dtype=np.float32)
     ahu_x = np.clip(np.nan_to_num(ahu_x, nan=0.0, posinf=5.0, neginf=-5.0), -5.0, 5.0)
 
-    # --- 3. Building-level plant/schedule/TOU/carbon features (14,) ---
+    # --- 3. Building-level plant/schedule/true-TOU/carbon/pump features (16,) ---
     tank_k, water_valid = pol._tank_observation(obs_arr)
     is_tank = getattr(pol, "_is_tank_boiler", None)
     tank_type_sign = 1.0 if is_tank is True else (-1.0 if is_tank is False else 0.0)
@@ -203,8 +282,11 @@ def extract_entity_macro_state(
     occ_norm = math.log1p(max(occ_raw, 0.0)) / 5.0
     rem_open = ((pol.start_hour - hr) % 24.0) / 12.0 - 1.0
     rem_close = ((pol.end_hour - hr) % 24.0) / 12.0 - 1.0
-    tou_norm = (_TOU_ELEC[hr_idx] - 16.0) / 4.0
+    # True simulator TOU price: weekends are flat 16c/kWh -> tou_norm = 0.0!
+    tou_norm = ((_TOU_ELEC[hr_idx] - 16.0) / 4.0) if is_wkday else 0.0
     carb_norm = (_CARBON_HR[hr_idx] - 87.8) / 17.0
+    wkday_sign = 1.0 if is_wkday else -1.0
+    pump_dp_norm = _safe_float(getattr(pol, "_last_pump_dp", 0.0), 0.0) / 20.0
 
     plant_x = np.array([
         (tank_k - 325.0) / 15.0,
@@ -221,6 +303,8 @@ def extract_entity_macro_state(
         rem_close,
         tou_norm,
         carb_norm,
+        wkday_sign,
+        pump_dp_norm,
     ], dtype=np.float32)
     plant_x = np.clip(np.nan_to_num(plant_x, nan=0.0, posinf=5.0, neginf=-5.0), -5.0, 5.0)
 
@@ -228,14 +312,10 @@ def extract_entity_macro_state(
 
 
 class EntityFactoredNumpyActor:
-    """Zero-PyTorch Pure-NumPy Entity-Factored Actor (`zone_net` + `ahu_net` + `plant_net`).
-
-    Handles any unseen building topology (`Z` zones, `K` AHUs) in < 0.1 ms per macro-step
-    (< 0.015 ms/step amortized at `hold = 6..12`). Zero `torch` dependency.
-    """
+    """Zero-PyTorch Pure-NumPy Entity-Factored Actor (`v3` default; backward-compatible with `v2`)."""
 
     def __init__(self, weights: dict[str, Any]):
-        self.arch = str(weights.get("arch", "entity_factored_v2"))
+        self.arch = str(weights.get("arch", "entity_factored_v3"))
         self.macro_steps = int(weights.get("macro_steps", MACRO_STEPS))
         self.z_w1 = np.asarray(weights["z_w1"], dtype=np.float32)
         self.z_b1 = np.asarray(weights["z_b1"], dtype=np.float32)
@@ -255,18 +335,16 @@ class EntityFactoredNumpyActor:
         self.p_b3 = np.asarray(weights["p_b3"], dtype=np.float32)
 
     def act(self, state: dict[str, Any]) -> tuple[np.ndarray, np.ndarray]:
-        """Return `(plant_action_2d, ahu_band_actions_K)` in `[-1, 1]`."""
+        """Return `(plant_action_2d, ahu_actions_K)` in `[-1, 1]`."""
         zone_x = np.asarray(state["zone_x"], dtype=np.float32)
         ahu_x = np.asarray(state["ahu_x"], dtype=np.float32)
         plant_x = np.asarray(state["plant_x"], dtype=np.float32)
         groups = state["groups"]
 
-        # 1. Shared zone_net: (Z, 10) -> (Z, 24)
         hz = np.tanh(zone_x @ self.z_w1 + self.z_b1)
         hz = np.tanh(hz @ self.z_w2 + self.z_b2)
         z_glob = np.concatenate([hz.mean(axis=0), hz.max(axis=0)], axis=0)
 
-        # 2. Per-AHU zone pooling + shared ahu_net: (K, 54) -> (K, 32) -> (K,)
         n_ahus = ahu_x.shape[0]
         emb_z = hz.shape[1]
         z_ahu = np.zeros((n_ahus, 2 * emb_z), dtype=np.float32)
@@ -275,13 +353,18 @@ class EntityFactoredNumpyActor:
                 sub = hz[grp]
                 z_ahu[k, :emb_z] = sub.mean(axis=0)
                 z_ahu[k, emb_z:] = sub.max(axis=0)
-        a_in = np.concatenate([ahu_x, z_ahu], axis=1)
+
+        # Support both v3 (9 raw AHU dims) and legacy v2 (6 raw AHU dims)
+        need_a_raw = self.a_w1.shape[0] - 2 * emb_z
+        ahu_raw_use = ahu_x[:, :need_a_raw] if ahu_x.shape[1] >= need_a_raw else np.pad(ahu_x, ((0, 0), (0, need_a_raw - ahu_x.shape[1])))
+        a_in = np.concatenate([ahu_raw_use, z_ahu], axis=1)
         ha = np.tanh(a_in @ self.a_w1 + self.a_b1)
         ahu_act = np.tanh(ha @ self.a_w2 + self.a_b2).reshape(-1)
         a_glob = np.concatenate([ha.mean(axis=0), ha.max(axis=0)], axis=0)
 
-        # 3. plant_net: (126,) -> (48,) -> (32,) -> (2,)
-        p_in = np.concatenate([plant_x, z_glob, a_glob], axis=0)
+        need_p_raw = self.p_w1.shape[0] - z_glob.shape[0] - a_glob.shape[0]
+        plant_raw_use = plant_x[:need_p_raw] if plant_x.shape[0] >= need_p_raw else np.pad(plant_x, (0, need_p_raw - plant_x.shape[0]))
+        p_in = np.concatenate([plant_raw_use, z_glob, a_glob], axis=0)
         hp = np.tanh(p_in @ self.p_w1 + self.p_b1)
         hp = np.tanh(hp @ self.p_w2 + self.p_b2)
         plant_act = np.tanh(hp @ self.p_w3 + self.p_b3).reshape(-1)
@@ -289,7 +372,7 @@ class EntityFactoredNumpyActor:
 
 
 def make_zero_init_entity_weights(macro_steps: int = MACRO_STEPS, seed: int = 42) -> dict[str, Any]:
-    """Create a valid Zero-Init Entity-Factored weights dict (output == 0 identically)."""
+    """Create a valid Zero-Init Entity-Factored v3 weights dict (output == 0 identically)."""
     rng = np.random.default_rng(seed)
 
     def _ortho(in_d: int, out_d: int, gain: float = math.sqrt(2.0)):
@@ -301,10 +384,10 @@ def make_zero_init_entity_weights(macro_steps: int = MACRO_STEPS, seed: int = 42
         return (w * gain).astype(np.float32)
 
     def _r(arr: np.ndarray):
-        return np.round(arr.astype(np.float64), 6).tolist()
+        return np.round(arr.astype(np.float64), 5).tolist()
 
     return {
-        "arch": "entity_factored_v2",
+        "arch": "entity_factored_v3",
         "macro_steps": int(macro_steps),
         "z_w1": _r(_ortho(ZONE_FEAT_DIM, ZONE_EMB_DIM)),
         "z_b1": np.zeros(ZONE_EMB_DIM, dtype=np.float64).tolist(),
@@ -341,14 +424,7 @@ class PureNumpyActor:
 
 
 class HierarchicalRLInferencePolicy(NextGenApexV3CleanBasePolicy):
-    """Deployable Pure-NumPy Entity-Factored Hierarchical RL Policy (0 PyTorch, hold=6..12).
-
-    Combines:
-    - Low-level 5-min `NextGenApexV3CleanBasePolicy` (Apex v2 + Arm 10a Fixed Shielded MPC +
-      Test-Time Online Self-Supervised 8-feat RLS thermal residual learner).
-    - High-level `EntityFactoredNumpyActor` (`zone_net` + `ahu_net` + `plant_net`) evaluated
-      once every `macro_steps` (6..12 steps = 30..60 min) strictly under Hard Comfort Shield.
-    """
+    """Deployable Pure-NumPy Entity-Factored Hierarchical RL Policy on Apex v3 Base (0 PyTorch)."""
 
     name = "apex_v3_hierarchical_ppo"
     WEIGHTS_DICT: dict | None = None
@@ -383,23 +459,19 @@ class HierarchicalRLInferencePolicy(NextGenApexV3CleanBasePolicy):
             st, self._prev_oat_c = extract_entity_macro_state(
                 self, flat_obs, self._prev_oat_c, macro_steps=self._macro_steps
             )
+            mp, ma = compute_active_masks(self, flat_obs)
             p_act, a_act = self._actor.act(st)
-            self.set_rl_macro_action(p_act, a_act)
+            self.set_rl_macro_action(p_act * mp, a_act * ma)
         self._macro_step_idx += 1
         return super().get_action(flat_obs)
 
 
 if NextGenCrownV4Policy is not None:
     class CrownV4HierarchicalRLPolicy(NextGenCrownV4Policy):
-        """Deployable Pure-NumPy Entity-Factored Hierarchical RL Policy on NextGen Crown v4 Base (0 PyTorch).
+        """Deployable Pure-NumPy Active-Masked Entity-Factored Hierarchical RL Policy on NextGen Crown v4 Base.
 
-        Combines:
-        - Low-level 5-min `NextGenCrownV4Policy` (`2R2C ARX` + `Online 8-Feat RLS` + `CtrlY` Group RLS +
-          `262 K` deep setback + `-8 K` drift clip + 5% Economizer + Hot-Night Gentle Ramp + 0.80 response prior +
-          True Zero-Burner `310 K` Free-Coast + Tank-vs-ASHP + 5-step Hard-Shielded MPC).
-        - High-level `EntityFactoredNumpyActor` (`zone_net` + `ahu_net` + `plant_net`, `< 100 KB`, `0 torch`)
-          evaluated once every `macro_steps` (`6..12` steps = `30..60` min) strictly under Hard Comfort Shield
-          and Zero-Init Identity.
+        Uses `entity_factored_v3` positive-Oracle mapping (`ahu_relax_actions` + active masks; falls back
+        gracefully to legacy `ahu_band_actions` if loaded with an `entity_factored_v2` JSON).
         """
 
         name = "crown_v4_hierarchical_ppo"
@@ -436,44 +508,243 @@ if NextGenCrownV4Policy is not None:
                     self, flat_obs, self._prev_oat_c, macro_steps=self._macro_steps
                 )
                 p_act, a_act = self._actor.act(st)
-                self.set_rl_macro_action(p_act, a_act)
+                if self._actor.arch == "entity_factored_v2":
+                    self.set_rl_macro_action(p_act, ahu_band_actions=a_act)
+                else:
+                    mp, ma = compute_active_masks(self, flat_obs)
+                    self.set_rl_macro_action(
+                        p_act * mp,
+                        ahu_band_actions=None,
+                        ahu_relax_actions=a_act * ma,
+                    )
             self._macro_step_idx += 1
             return super().get_action(flat_obs)
 else:  # pragma: no cover
     CrownV4HierarchicalRLPolicy = None
 
 
-def _rollout_worker(args):
-    """Collect one multi-day trajectory on the configured Base (`crown_v4` or `apex_v3`) in a worker process."""
-    if len(args) == 11:
-        (
-            scen_dir_str,
-            repo_str,
-            data_root_str,
-            weights_np,
-            log_std_plant_np,
-            log_std_ahu_np,
-            n_steps,
-            macro_steps,
-            deterministic,
-            seed,
-            base_policy_key,
-        ) = args
+def _apply_policy_macro_action(pol, pa: np.ndarray, aa: np.ndarray, base_key: str):
+    if base_key == "crown_v4" and hasattr(pol, "rl_ahu_relax_k"):
+        pol.set_rl_macro_action(pa, ahu_band_actions=None, ahu_relax_actions=aa)
     else:
-        (
-            scen_dir_str,
-            repo_str,
-            data_root_str,
-            weights_np,
-            log_std_plant_np,
-            log_std_ahu_np,
-            n_steps,
-            macro_steps,
-            deterministic,
-            seed,
-        ) = args
-        base_policy_key = "crown_v4"
-    for p in [data_root_str, repo_str]:
+        pol.set_rl_macro_action(pa, aa)
+
+
+# ==============================================================================
+# STAGE 1: LEAK-FREE SNAPSHOT COUNTERFACTUAL ORACLE WARM-START
+# ==============================================================================
+def _collect_superlu_memo(obj, seen=None, memo=None):
+    if seen is None:
+        seen, memo = set(), {}
+    oid = id(obj)
+    if oid in seen:
+        return memo
+    seen.add(oid)
+    if _SuperLU is not None and isinstance(obj, _SuperLU):
+        memo[oid] = obj
+        return memo
+    if isinstance(obj, dict):
+        for v in obj.values():
+            _collect_superlu_memo(v, seen, memo)
+    elif isinstance(obj, (list, tuple, set)):
+        for v in obj:
+            _collect_superlu_memo(v, seen, memo)
+    elif hasattr(obj, "__dict__"):
+        for v in obj.__dict__.values():
+            _collect_superlu_memo(v, seen, memo)
+    return memo
+
+
+def _clone_env_fast(env):
+    return copy.deepcopy(env, _collect_superlu_memo(env))
+
+
+def _snapshot_warmstart_worker(args):
+    """Capture active decision snapshots on ONE training scenario & find exact 3h Counterfactual Oracle targets."""
+    scen_dir_str, repo_str, data_root_str, rollout_steps, horizon, macro_steps, base_key = args
+    for p in (data_root_str, repo_str):
+        if p and p not in sys.path:
+            sys.path.insert(0, p)
+    os.chdir(data_root_str)
+    import gin
+    gin.clear_config()
+    from smart_buildings.evaluate import create_building_meta_data, load_hybrid_environment
+    try:
+        from smart_buildings.smart_control.simulator.stochastic_convection_simulator import _seed_kernel_rng
+    except Exception:
+        def _seed_kernel_rng(_s):
+            return None
+
+    sc_path = Path(scen_dir_str)
+    climate = sc_path.name.split("_")[0]
+    env = load_hybrid_environment(sc_path / "config.gin")
+    env.metrics_path = None
+    env._occupancy_normalization_constant = 125.0
+    obs, _ = env.reset()
+    bldg_meta = create_building_meta_data(env, sc_path)
+    aspec = env.action_spec()
+    base_cls = BASE_POLICY_MAP.get(str(base_key), NextGenCrownV4Policy or NextGenApexV3CleanBasePolicy)
+    pol = base_cls(bldg_meta, aspec)
+
+    captured: dict[str, dict[str, Any]] = {}
+    prev_oat = None
+    hold_n = min(12, horizon)
+
+    for st in range(rollout_steps):
+        obs_arr = np.asarray(obs, dtype=float).reshape(-1)
+        if st % macro_steps == 0:
+            state_d, prev_oat = extract_entity_macro_state(pol, obs_arr, prev_oat, macro_steps=macro_steps)
+        else:
+            state_d = None
+
+        hr = float(pol._hour(obs_arr))
+        is_wkday = pol._is_confirmed_weekday(obs_arr) if hasattr(pol, "_is_confirmed_weekday") else True
+        mode = bool(obs_arr[pol.comfort_now_index] > 0.5) if pol.comfort_now_index is not None else False
+        soon = bool(obs_arr[pol.comfort_soon_index] > 0.5) if pol.comfort_soon_index is not None else False
+
+        if st <= rollout_steps - horizon - 1 and is_wkday:
+            pos_key = None
+            if "P1_PREDAWN" not in captured and abs(hr - 3.5) < 0.04:
+                pos_key = "P1_PREDAWN"
+            elif (
+                "P2_PREDAWN" not in captured
+                and "P1_PREDAWN" in captured
+                and (st - captured["P1_PREDAWN"]["step"] >= 240)
+                and abs(hr - 3.5) < 0.04
+            ):
+                pos_key = "P2_PREDAWN"
+            elif "P3_SOON" not in captured and st >= 144 and soon and (not mode) and abs(hr - 5.0) < 0.04:
+                pos_key = "P3_SOON"
+            elif "P4_MORN" not in captured and st >= 144 and mode and abs(hr - 10.5) < 0.04:
+                pos_key = "P4_MORN"
+            elif "P5_PEAK" not in captured and st >= 144 and mode and abs(hr - 14.0) < 0.04:
+                pos_key = "P5_PEAK"
+            elif "P6_EOD" not in captured and st >= 144 and mode and abs(hr - 18.25) < 0.04:
+                pos_key = "P6_EOD"
+
+            if pos_key is not None:
+                if state_d is None:
+                    state_d, prev_oat = extract_entity_macro_state(pol, obs_arr, prev_oat, macro_steps=macro_steps)
+                mp, ma = compute_active_masks(pol, obs_arr)
+                if float(mp.sum() + ma.sum()) > 0.5:
+                    captured[pos_key] = {
+                        "step": st,
+                        "state": state_d,
+                        "mp": mp,
+                        "ma": ma,
+                        "obs": obs_arr.copy(),
+                        "pol": copy.deepcopy(pol),
+                        "env": _clone_env_fast(env),
+                        "py_rng": random.getstate(),
+                        "np_rng": np.random.get_state(),
+                    }
+
+        act = pol.get_action(obs_arr)
+        obs, _, _, _, _ = env.step(act)
+
+    def _eval_branch(snap, pa_vec, aa_scalar, b_seed):
+        random.setstate(snap["py_rng"])
+        np.random.set_state(snap["np_rng"])
+        _seed_kernel_rng(b_seed)
+        env_b = _clone_env_fast(snap["env"])
+        pol_b = copy.deepcopy(snap["pol"])
+        obs_b = snap["obs"].copy()
+        n_ahus = max(pol_b.num_ahus, 1)
+        tot_r = tot_cmf = 0.0
+        for k in range(horizon):
+            if k < hold_n:
+                _apply_policy_macro_action(
+                    pol_b,
+                    np.asarray(pa_vec, dtype=np.float32) * snap["mp"],
+                    np.full(n_ahus, float(aa_scalar), dtype=np.float32) * snap["ma"],
+                    base_key,
+                )
+            else:
+                _apply_policy_macro_action(pol_b, np.zeros(2, dtype=np.float32), np.zeros(n_ahus, dtype=np.float32), base_key)
+            act_b = pol_b.get_action(obs_b)
+            obs_b, r_b, _, _, _ = env_b.step(act_b)
+            obs_b = np.asarray(obs_b, dtype=float).reshape(-1)
+            rr = env_b.reward_function.compute_reward(env_b.building.reward_info)
+            tot_r += float(r_b)
+            tot_cmf += float(rr.normalized_productivity_regret)
+        del env_b, pol_b
+        return tot_r, tot_cmf
+
+    samples = []
+    for pos_key, snap in sorted(captured.items()):
+        b_seed = 77000 + snap["step"]
+        r0, cmf0 = _eval_branch(snap, [0.0, 0.0], -0.25, b_seed)
+        mp, ma = snap["mp"], snap["ma"]
+        n_ahus = ma.shape[0]
+
+        best_p0, gain_p0 = 0.0, 0.0
+        if mp[0] > 0.5:
+            for cand_p0 in (-1.0, -0.5, 0.5, 0.85):
+                rc, cmfc = _eval_branch(snap, [cand_p0, 0.0], -0.25, b_seed)
+                dr = rc - r0
+                if dr > gain_p0 + 2e-4 and (cmfc - cmf0) >= -0.09:
+                    gain_p0 = dr
+                    best_p0 = cand_p0
+
+        best_p1, gain_p1 = 0.0, 0.0
+        if mp[1] > 0.5:
+            for cand_p1 in (-1.0, 0.6, 1.0):
+                rc, cmfc = _eval_branch(snap, [best_p0, cand_p1], -0.25, b_seed)
+                dr = rc - (r0 + gain_p0)
+                if dr > gain_p1 + 2e-4 and (cmfc - cmf0) >= -1e-3:
+                    gain_p1 = dr
+                    best_p1 = cand_p1
+
+        # Default target -0.25 sits safely inside <=0 zero-relax deadzone unless relaxation strictly wins with 0 comfort loss
+        best_aa, gain_aa = -0.25, 0.0
+        if float(ma.sum()) > 0.5:
+            for cand_aa in (0.55, 0.95):
+                rc, cmfc = _eval_branch(snap, [best_p0, best_p1], cand_aa, b_seed)
+                dr = rc - (r0 + gain_p0 + gain_p1)
+                if dr > gain_aa + 1.5e-4 and (cmfc - cmf0) >= -2e-4:
+                    gain_aa = dr
+                    best_aa = cand_aa
+
+        samples.append({
+            "climate": climate,
+            "pos": pos_key,
+            "zone_x": snap["state"]["zone_x"],
+            "ahu_x": snap["state"]["ahu_x"],
+            "plant_x": snap["state"]["plant_x"],
+            "groups": [g.tolist() for g in snap["state"]["groups"]],
+            "mp": mp,
+            "ma": ma,
+            "target_pa": np.array([best_p0, best_p1], dtype=np.float32),
+            "target_aa": np.full(n_ahus, best_aa, dtype=np.float32),
+            "gain": float(gain_p0 + gain_p1 + gain_aa),
+        })
+        snap["env"] = None
+        gc.collect()
+
+    del env, pol, captured
+    gc.collect()
+    return samples
+
+
+# ==============================================================================
+# STAGE 2: ACTIVE-MASKED PARALLEL ROLLOUT WORKER & PPO TRAINER
+# ==============================================================================
+def _rollout_worker(args):
+    """Collect one multi-day trajectory with Active Action Masking."""
+    (
+        scen_dir_str,
+        repo_str,
+        data_root_str,
+        weights_np,
+        log_std_p_np,
+        log_std_a_val,
+        n_steps,
+        macro_steps,
+        deterministic,
+        seed,
+        base_key,
+    ) = args
+    for p in (data_root_str, repo_str):
         if p and p not in sys.path:
             sys.path.insert(0, p)
     os.chdir(data_root_str)
@@ -490,21 +761,18 @@ def _rollout_worker(args):
     bldg_meta = create_building_meta_data(env, sc_path)
     aspec = env.action_spec()
 
-    base_cls = BASE_POLICY_MAP.get(str(base_policy_key), NextGenCrownV4Policy)
+    base_cls = BASE_POLICY_MAP.get(str(base_key), NextGenCrownV4Policy or NextGenApexV3CleanBasePolicy)
     pol = base_cls(bldg_meta, aspec)
     actor = EntityFactoredNumpyActor(weights_np) if weights_np is not None else None
     std_p = (
-        np.exp(np.clip(np.asarray(log_std_plant_np, dtype=np.float32), -3.5, -0.3))
-        if log_std_plant_np is not None
+        np.exp(np.asarray(log_std_p_np, dtype=np.float32))
+        if log_std_p_np is not None
         else np.zeros(PLANT_ACT_DIM, dtype=np.float32)
     )
-    std_a = (
-        float(np.exp(np.clip(float(log_std_ahu_np), -3.5, -0.3)))
-        if log_std_ahu_np is not None
-        else 0.0
-    )
+    std_a = float(math.exp(float(log_std_a_val))) if log_std_a_val is not None else 0.0
 
-    n_macro = n_steps // macro_steps
+    macro_steps = max(1, int(macro_steps))
+    n_macro = max(1, int(n_steps) // macro_steps)
     n_zones = max(int(pol.n_zones), 1)
     n_ahus = max(int(pol.num_ahus), 1)
 
@@ -513,6 +781,8 @@ def _rollout_worker(args):
     plant_states = np.zeros((n_macro, PLANT_RAW_DIM), dtype=np.float32)
     plant_actions = np.zeros((n_macro, PLANT_ACT_DIM), dtype=np.float32)
     ahu_actions = np.zeros((n_macro, n_ahus), dtype=np.float32)
+    plant_masks = np.zeros((n_macro, PLANT_ACT_DIM), dtype=np.float32)
+    ahu_masks = np.zeros((n_macro, n_ahus), dtype=np.float32)
     rewards = np.zeros(n_macro, dtype=np.float32)
     groups_list = [np.asarray(g, dtype=np.int64) for g in pol.groups]
     prev_oat = None
@@ -521,9 +791,12 @@ def _rollout_worker(args):
     for m in range(n_macro):
         obs_arr = np.asarray(obs, dtype=float).reshape(-1)
         st, prev_oat = extract_entity_macro_state(pol, obs_arr, prev_oat, macro_steps=macro_steps)
+        mp, ma = compute_active_masks(pol, obs_arr)
         zone_states[m] = st["zone_x"]
         ahu_states[m] = st["ahu_x"]
         plant_states[m] = st["plant_x"]
+        plant_masks[m] = mp
+        ahu_masks[m] = ma
 
         if actor is None:
             pa = np.zeros(PLANT_ACT_DIM, dtype=np.float32)
@@ -531,14 +804,17 @@ def _rollout_worker(args):
         else:
             p_mean, a_mean = actor.act(st)
             if deterministic:
-                pa = p_mean.astype(np.float32)
-                aa = a_mean.astype(np.float32)
+                raw_pa = p_mean.astype(np.float32)
+                raw_aa = a_mean.astype(np.float32)
             else:
-                pa = np.clip(p_mean + rng.normal(0.0, std_p).astype(np.float32), -1.0, 1.0)
-                aa = np.clip(a_mean + rng.normal(0.0, std_a, size=a_mean.shape).astype(np.float32), -1.0, 1.0)
+                raw_pa = np.clip(p_mean + rng.normal(0.0, std_p).astype(np.float32), -1.0, 1.0)
+                raw_aa = np.clip(a_mean + rng.normal(0.0, std_a, size=a_mean.shape).astype(np.float32), -1.0, 1.0)
+            pa = raw_pa * mp
+            aa = raw_aa * ma
+
         plant_actions[m] = pa
         ahu_actions[m] = aa
-        pol.set_rl_macro_action(pa, aa)
+        _apply_policy_macro_action(pol, pa, aa, str(base_key))
 
         r_macro = 0.0
         for _ in range(macro_steps):
@@ -549,6 +825,8 @@ def _rollout_worker(args):
         rewards[m] = r_macro
         total_r += r_macro
 
+    del env, pol
+    gc.collect()
     return {
         "scenario": f"{sc_path.parts[-2]}/{sc_path.parts[-1]}",
         "building": sc_path.parts[-2],
@@ -559,6 +837,8 @@ def _rollout_worker(args):
         "groups": [g.tolist() for g in groups_list],
         "plant_actions": plant_actions,
         "ahu_actions": ahu_actions,
+        "plant_masks": plant_masks,
+        "ahu_masks": ahu_masks,
         "rewards": rewards,
         "total_r": total_r,
     }
@@ -598,7 +878,7 @@ def _build_entity_actor_critic_cls():
                 nn.init.orthogonal_(layer.weight, gain=math.sqrt(2.0))
                 nn.init.zeros_(layer.bias)
 
-            # Strict Zero-Init on both actor heads -> bit-for-bit identical to Clean Base at iter 0
+            # Strict Zero-Init on both actor heads -> bit-for-bit identical to Crown v4 at iter 0
             nn.init.zeros_(self.a_head.weight)
             nn.init.zeros_(self.a_head.bias)
             nn.init.zeros_(self.p_head.weight)
@@ -606,12 +886,11 @@ def _build_entity_actor_critic_cls():
             nn.init.orthogonal_(self.v_head.weight, gain=1.0)
             nn.init.zeros_(self.v_head.bias)
 
-            self.log_std_plant = nn.Parameter(torch.full((PLANT_ACT_DIM,), -1.6))
-            self.log_std_ahu = nn.Parameter(torch.tensor(-1.8))
+            self.log_std_plant = nn.Parameter(torch.full((PLANT_ACT_DIM,), -1.9))
+            self.log_std_ahu = nn.Parameter(torch.tensor(-1.9))
 
         @staticmethod
         def _pool_zones_to_ahus(hz: torch.Tensor, groups: list[list[int]], n_ahus: int) -> torch.Tensor:
-            # hz: (B, Z, D) -> z_ahu: (B, K, 2*D)
             bsz, _, emb_d = hz.shape
             z_ahu = hz.new_zeros((bsz, n_ahus, 2 * emb_d))
             for k, grp in enumerate(groups[:n_ahus]):
@@ -621,17 +900,14 @@ def _build_entity_actor_critic_cls():
                     z_ahu[:, k, emb_d:] = sub.max(dim=1).values
             return z_ahu
 
-        def forward_trajectory(
+        def forward_means(
             self,
             zone_x: torch.Tensor,
             ahu_x: torch.Tensor,
             plant_x: torch.Tensor,
             groups: list[list[int]],
-        ):
-            """Vectorized forward pass over a batch of steps from one building topology."""
+        ) -> tuple[torch.Tensor, torch.Tensor]:
             n_ahus = ahu_x.shape[1]
-
-            # Actor path
             hz = torch.tanh(self.z_fc2(torch.tanh(self.z_fc1(zone_x))))
             z_glob = torch.cat([hz.mean(dim=1), hz.max(dim=1).values], dim=-1)
             z_ahu = self._pool_zones_to_ahus(hz, groups, n_ahus)
@@ -640,18 +916,28 @@ def _build_entity_actor_critic_cls():
             a_glob = torch.cat([ha.mean(dim=1), ha.max(dim=1).values], dim=-1)
             hp = torch.tanh(self.p_fc2(torch.tanh(self.p_fc1(torch.cat([plant_x, z_glob, a_glob], dim=-1)))))
             plant_mean = torch.tanh(self.p_head(hp))  # (B, 2)
+            return plant_mean, ahu_mean
 
-            # Critic path
+        def forward_trajectory(
+            self,
+            zone_x: torch.Tensor,
+            ahu_x: torch.Tensor,
+            plant_x: torch.Tensor,
+            groups: list[list[int]],
+        ):
+            n_ahus = ahu_x.shape[1]
+            plant_mean, ahu_mean = self.forward_means(zone_x, ahu_x, plant_x, groups)
+
             chz = torch.tanh(self.cz_fc2(torch.tanh(self.cz_fc1(zone_x))))
             cz_glob = torch.cat([chz.mean(dim=1), chz.max(dim=1).values], dim=-1)
             cz_ahu = self._pool_zones_to_ahus(chz, groups, n_ahus)
             cha = torch.tanh(self.ca_fc1(torch.cat([ahu_x, cz_ahu], dim=-1)))
             ca_glob = torch.cat([cha.mean(dim=1), cha.max(dim=1).values], dim=-1)
             chp = torch.tanh(self.cp_fc2(torch.tanh(self.cp_fc1(torch.cat([plant_x, cz_glob, ca_glob], dim=-1)))))
-            val = self.v_head(chp).squeeze(-1)  # (B,)
+            val = self.v_head(chp).squeeze(-1)
 
-            std_p = torch.exp(torch.clamp(self.log_std_plant, -3.5, -0.3))
-            std_a = torch.exp(torch.clamp(self.log_std_ahu, -3.5, -0.3))
+            std_p = torch.exp(torch.clamp(self.log_std_plant, -3.5, -0.5))
+            std_a = torch.exp(torch.clamp(self.log_std_ahu, -3.5, -0.5))
             dist_p = torch.distributions.Normal(plant_mean, std_p)
             dist_a = torch.distributions.Normal(ahu_mean, std_a)
             return dist_p, dist_a, val
@@ -661,7 +947,7 @@ def _build_entity_actor_critic_cls():
                 return np.round(arr.astype(np.float64), 6).tolist()
 
             return {
-                "arch": "entity_factored_v2",
+                "arch": "entity_factored_v3",
                 "macro_steps": int(self.macro_steps),
                 "z_w1": _r(self.z_fc1.weight.detach().cpu().numpy().T),
                 "z_b1": _r(self.z_fc1.bias.detach().cpu().numpy()),
@@ -688,11 +974,7 @@ def compute_climate_normalized_gae(
     gamma: float = 0.985,
     gae_lambda: float = 0.95,
 ) -> tuple[list[np.ndarray], list[np.ndarray]]:
-    """Compute Climate-Normalized Reward Scaling + GAE + Per-Climate Advantage Standardization.
-
-    Grouping by climate ensures extreme-magnitude Arctic scenarios (`fairbanks`) cannot
-    drown out gradients from mild/tropical climates (`atlanta`, `singapore`, `denver`, `phoenix`).
-    """
+    """Compute Climate-Normalized Reward Scaling + GAE + Per-Climate Advantage Standardization."""
     clim_rewards: dict[str, list[np.ndarray]] = {}
     for tr in trajs:
         clim_rewards.setdefault(str(tr["climate"]), []).append(tr["rewards"].astype(np.float64))
@@ -718,7 +1000,6 @@ def compute_climate_normalized_gae(
         raw_advs.append(adv)
         rets.append(ret)
 
-    # Standardize Advantage within each climate group
     clim_adv_buf: dict[str, list[np.ndarray]] = {}
     for tr, adv in zip(trajs, raw_advs):
         clim_adv_buf.setdefault(str(tr["climate"]), []).append(adv)
@@ -742,9 +1023,8 @@ def _select_train_val_scenarios(
     if split_mode == "building_fold":
         val_bldgs = MATERIAL_BALANCED_FOLDS[int(fold_id)]
         val_scens = [s for s in all_scens if s.parts[-2] in val_bldgs]
-        train_scens = [s for s in all_scens if s.parts[-2] not in val_bldgs]
+        train_scens = [s for s in all_scens if s not in val_scens]
         return train_scens, val_scens
-    # Legacy scenario split (2 scenarios per climate)
     by_clim: dict[str, list[Path]] = {}
     for s in all_scens:
         by_clim.setdefault(s.name.split("_")[0], []).append(s)
@@ -759,6 +1039,58 @@ def _select_train_val_scenarios(
     return train_scens, val_scens
 
 
+def _fit_warmstart_actor(model, warm_samples: list[dict[str, Any]], device, epochs: int = 220):
+    """Advantage-weighted masked supervised distillation of Stage-1 Snapshot Counterfactual Oracle."""
+    import torch
+
+    if not warm_samples:
+        return 0.0
+    actor_params = (
+        list(model.z_fc1.parameters()) + list(model.z_fc2.parameters())
+        + list(model.a_fc1.parameters()) + list(model.a_head.parameters())
+        + list(model.p_fc1.parameters()) + list(model.p_fc2.parameters()) + list(model.p_head.parameters())
+    )
+    opt_w = torch.optim.Adam(actor_params, lr=1e-3, weight_decay=1e-4)
+
+    clim_gains: dict[str, list[float]] = {}
+    for s in warm_samples:
+        clim_gains.setdefault(s["climate"], []).append(max(s["gain"], 0.0))
+    clim_scale = {c: max(float(np.mean(g)) + float(np.std(g)), 1e-3) for c, g in clim_gains.items()}
+
+    prepared = []
+    for s in warm_samples:
+        w_adv = 1.0 + 3.0 * min(max(s["gain"], 0.0) / clim_scale[s["climate"]], 4.0)
+        prepared.append({
+            "zx": torch.tensor(s["zone_x"][None, ...], dtype=torch.float32, device=device),
+            "ax": torch.tensor(s["ahu_x"][None, ...], dtype=torch.float32, device=device),
+            "px": torch.tensor(s["plant_x"][None, ...], dtype=torch.float32, device=device),
+            "groups": s["groups"],
+            "mp": torch.tensor(s["mp"][None, ...], dtype=torch.float32, device=device),
+            "ma": torch.tensor(s["ma"][None, ...], dtype=torch.float32, device=device),
+            "t_pa": torch.tensor(s["target_pa"][None, ...], dtype=torch.float32, device=device),
+            "t_aa": torch.tensor(s["target_aa"][None, ...], dtype=torch.float32, device=device),
+            "w": float(w_adv),
+        })
+
+    model.train()
+    last_loss = 0.0
+    for _ in range(epochs):
+        tot_loss = torch.tensor(0.0, device=device)
+        for item in prepared:
+            pm, am = model.forward_means(item["zx"], item["ax"], item["px"], item["groups"])
+            mp, ma = item["mp"], item["ma"]
+            err_p = ((pm - item["t_pa"]) ** 2) * mp + 0.15 * (pm ** 2) * (1.0 - mp)
+            err_a = ((am - item["t_aa"]) ** 2) * ma + 0.15 * (am ** 2) * (1.0 - ma)
+            tot_loss = tot_loss + item["w"] * (err_p.mean() + err_a.mean())
+        loss = tot_loss / float(len(prepared))
+        opt_w.zero_grad()
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(actor_params, 1.0)
+        opt_w.step()
+        last_loss = float(loss.item())
+    return last_loss
+
+
 def train_hierarchical_ppo(
     repo_dir: Path,
     data_root: Path | None = None,
@@ -766,8 +1098,9 @@ def train_hierarchical_ppo(
     n_workers: int = 8,
     batch_scenarios: int | None = None,
     n_steps: int = 2016,
+    train_steps: int | None = None,
     macro_steps: int = MACRO_STEPS,
-    lr: float = 3e-4,
+    lr: float = 2.5e-4,
     gamma: float = 0.985,
     gae_lambda: float = 0.95,
     clip_eps: float = 0.2,
@@ -777,13 +1110,21 @@ def train_hierarchical_ppo(
     seed: int = 42,
     out_weights: Path | None = None,
     base_policy: str = "crown_v4",
+    warmup_from_snapshots: bool = True,
+    warm_rollout_steps: int = 1152,
+    warm_horizon: int = 36,
 ):
-    """Train Entity-Factored Hierarchical Residual PPO on `NextGenCrownV4Policy` (or `apex_v3`)."""
+    """2-Stage Active-Masked Hierarchical RL Trainer (Snapshot Oracle Warm-Start -> Masked PPO)."""
     import torch
     import torch.nn as nn
 
     if data_root is None:
         data_root = repo_dir
+    if train_steps is None:
+        # Default compact 4-day (1152-step) rollout when n_steps >= 1152 for 1.75x faster PPO updates;
+        # honors smaller n_steps directly for fast unit/smoke tests.
+        train_steps = min(int(n_steps), 1152)
+
     torch.manual_seed(seed)
     np.random.seed(seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -792,24 +1133,23 @@ def train_hierarchical_ppo(
     all_scens = sorted([p.parent for p in (data_root / "smart_buildings" / "training_scenarios").rglob("config.gin")])
     train_scens, val_scens = _select_train_val_scenarios(all_scens, split_mode=split_mode, fold_id=fold_id)
     base_key = str(base_policy)
-    base_cls = BASE_POLICY_MAP.get(base_key, NextGenCrownV4Policy)
+    base_cls = BASE_POLICY_MAP.get(base_key, NextGenCrownV4Policy or NextGenApexV3CleanBasePolicy)
 
     print(
-        f"Entity-Factored Hierarchical PPO (Base={base_cls.name}) | device={device} | split={split_mode}(f{fold_id}) "
-        f"| train={len(train_scens)} scens | val={len(val_scens)} scens | hold={macro_steps} steps ({macro_steps*5}m)",
+        f"2-Stage Active-Masked Entity RL (Base={base_cls.name}) | device={device} | split={split_mode}(f{fold_id}) "
+        f"| train={len(train_scens)} scens ({train_steps}s) | val={len(val_scens)} scens ({n_steps}s) | hold={macro_steps} ({macro_steps*5}m)",
         flush=True,
     )
 
     model = EntityFactoredActorCritic(macro_steps=macro_steps).to(device)
-    opt = torch.optim.Adam(model.parameters(), lr=lr, eps=1e-5)
-
     mp_method = "fork" if os.name != "nt" else "spawn"
     ctx = multiprocessing.get_context(mp_method)
     best_weights = model.export_numpy()
     if out_weights is None:
         out_weights = repo_dir / "hierarchical_ppo_weights.json"
+    out_weights.write_text(json.dumps(best_weights, separators=(",", ":")), encoding="utf-8")
 
-    # Iteration-0 deterministic baseline eval
+    # --- Iteration 0: Deterministic OOF Baseline on Unseen Validation Buildings ---
     t0 = time.time()
     with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
         base_tasks = [
@@ -819,13 +1159,10 @@ def train_hierarchical_ppo(
         base_res = list(ex.map(_rollout_worker, base_tasks))
     base_val = float(np.mean([r["total_r"] for r in base_res]))
     best_val = base_val
-    # Always write valid Zero-Init weights so downstream inference never lacks a file
-    out_weights.write_text(json.dumps(best_weights, separators=(",", ":")), encoding="utf-8")
     print(f"[Iter 00 | BASE {base_cls.name}] val_mean_{n_steps} = {base_val:.4f} ({time.time()-t0:.1f}s)", flush=True)
     for r in base_res:
         print(f"    {r['scenario']:30s}: {r['total_r']:8.4f}", flush=True)
 
-    # Balanced climate-stratified batch sampler decoupled from CPU worker count
     train_by_clim: dict[str, list[Path]] = {}
     for s in train_scens:
         train_by_clim.setdefault(s.name.split("_")[0], []).append(s)
@@ -834,34 +1171,87 @@ def train_hierarchical_ppo(
     n_batch = max(1, min(n_batch, len(train_scens)))
     rng = random.Random(seed)
 
-    for it in range(1, n_iters + 1):
-        t_it = time.time()
-        batch_scens: list[Path] = []
-        # Guarantee balanced climate coverage (at least 1 per climate, up to 2 per climate when n_batch >= 2*K)
-        if n_batch >= len(clim_keys):
-            per_clim = max(1, n_batch // len(clim_keys))
+    def _sample_climate_balanced(k_target: int) -> list[Path]:
+        chosen: list[Path] = []
+        if k_target >= len(clim_keys):
+            per_c = max(1, k_target // len(clim_keys))
             for c in clim_keys:
                 pool = train_by_clim[c]
-                batch_scens.extend(rng.sample(pool, k=min(per_clim, len(pool))))
-            rem_pool = [s for s in train_scens if s not in batch_scens]
-            extra = min(n_batch - len(batch_scens), len(rem_pool))
+                chosen.extend(rng.sample(pool, k=min(per_c, len(pool))))
+            rem = [s for s in train_scens if s not in chosen]
+            extra = min(k_target - len(chosen), len(rem))
             if extra > 0:
-                batch_scens.extend(rng.sample(rem_pool, k=extra))
+                chosen.extend(rng.sample(rem, k=extra))
         else:
-            batch_scens = rng.sample(train_scens, k=min(n_batch, len(train_scens)))
+            chosen = rng.sample(train_scens, k=min(k_target, len(train_scens)))
+        return chosen
 
+    def _run_val_gate(tag: str, w_cand: dict[str, Any]):
+        nonlocal best_val, best_weights
+        t_v = time.time()
+        with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
+            val_tasks = [
+                (str(s), str(repo_dir), str(data_root), w_cand, None, None, n_steps, macro_steps, True, 0, base_key)
+                for s in val_scens
+            ]
+            val_res = list(ex.map(_rollout_worker, val_tasks))
+        val_mean = float(np.mean([r["total_r"] for r in val_res]))
+        diffs = [r["total_r"] - b["total_r"] for r, b in zip(val_res, base_res)]
+        gain_vs_base = val_mean - base_val
+        worst_d = float(min(diffs)) if diffs else 0.0
+        wins = sum(1 for d in diffs if d > 1e-5)
+        losses = sum(1 for d in diffs if d < -1e-5)
+        print(
+            f"  >>> [{tag}] VAL OOF ({len(val_scens)} unseen scens): {val_mean:.4f} "
+            f"| gain_vs_{base_cls.name}={gain_vs_base:+.4f} | W/L={wins}/{losses} | worst={worst_d:+.4f} ({time.time()-t_v:.1f}s)",
+            flush=True,
+        )
+        if val_mean > best_val + 1e-6 and worst_d >= -0.08:
+            best_val = val_mean
+            best_weights = w_cand
+            out_weights.write_text(json.dumps(best_weights, separators=(",", ":")), encoding="utf-8")
+            print(f"  >>> NEW BEST saved to {out_weights} ({out_weights.stat().st_size:,} bytes)", flush=True)
+        return val_mean
+
+    # --- STAGE 1: Snapshot Counterfactual Oracle Warm-Start (Strictly on Train Buildings) ---
+    if warmup_from_snapshots and n_steps >= 200:
+        t_w = time.time()
+        warm_scens = _sample_climate_balanced(n_batch)
+        w_roll = min(int(warm_rollout_steps), max(int(train_steps), 300))
+        w_hor = min(int(warm_horizon), max(12, w_roll // 4))
+        print(f"[Stage 1] Collecting Counterfactual Snapshot Oracles on {len(warm_scens)} train scenarios (roll={w_roll}, hor={w_hor})...", flush=True)
+        w_tasks = [(str(s), str(repo_dir), str(data_root), w_roll, w_hor, macro_steps, base_key) for s in warm_scens]
+        warm_samples: list[dict[str, Any]] = []
+        with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
+            futs = {ex.submit(_snapshot_warmstart_worker, wt): wt[0] for wt in w_tasks}
+            for fut in as_completed(futs):
+                warm_samples.extend(fut.result())
+        pos_cnt = sum(1 for s in warm_samples if s["gain"] > 1e-4)
+        w_loss = _fit_warmstart_actor(model, warm_samples, device, epochs=220)
+        print(
+            f"[Stage 1] Distilled {len(warm_samples)} snapshots ({pos_cnt} positive-Oracle wins, mse={w_loss:.5f}) in {time.time()-t_w:.1f}s",
+            flush=True,
+        )
+        if pos_cnt > 0:
+            _run_val_gate("Stage-1 WarmStart", model.export_numpy())
+
+    # --- STAGE 2: Active-Masked On-Policy PPO Fine-Tuning ---
+    opt = torch.optim.Adam(model.parameters(), lr=lr, eps=1e-5)
+
+    for it in range(1, n_iters + 1):
+        t_it = time.time()
+        batch_scens = _sample_climate_balanced(n_batch)
         w_np = model.export_numpy()
         lsp_np = model.log_std_plant.detach().cpu().numpy()
         lsa_np = float(model.log_std_ahu.detach().cpu().item())
         tasks = [
-            (str(s), str(repo_dir), str(data_root), w_np, lsp_np, lsa_np, n_steps, macro_steps, False, seed + it * 100 + i, base_key)
+            (str(s), str(repo_dir), str(data_root), w_np, lsp_np, lsa_np, train_steps, macro_steps, False, seed + it * 100 + i, base_key)
             for i, s in enumerate(batch_scens)
         ]
 
         with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
             trajs = list(ex.map(_rollout_worker, tasks))
 
-        # Evaluate old log_probs & critic values per trajectory
         model.eval()
         traj_tensors = []
         values_list = []
@@ -872,13 +1262,16 @@ def train_hierarchical_ppo(
                 px = torch.tensor(tr["plant_states"], dtype=torch.float32, device=device)
                 pa = torch.tensor(tr["plant_actions"], dtype=torch.float32, device=device)
                 aa = torch.tensor(tr["ahu_actions"], dtype=torch.float32, device=device)
+                mp = torch.tensor(tr["plant_masks"], dtype=torch.float32, device=device)
+                ma = torch.tensor(tr["ahu_masks"], dtype=torch.float32, device=device)
+
                 dist_p, dist_a, vals = model.forward_trajectory(zx, ax, px, tr["groups"])
-                old_lp = dist_p.log_prob(pa).sum(dim=-1) + dist_a.log_prob(aa).sum(dim=-1)
+                old_lp = (dist_p.log_prob(pa) * mp).sum(dim=-1) + (dist_a.log_prob(aa) * ma).sum(dim=-1)
+                act_dims = mp.sum(dim=-1) + ma.sum(dim=-1)
                 values_list.append(vals.cpu().numpy())
                 traj_tensors.append({
-                    "zx": zx, "ax": ax, "px": px, "pa": pa, "aa": aa,
-                    "groups": tr["groups"], "old_lp": old_lp,
-                    "n_dims": PLANT_ACT_DIM + ax.shape[1],
+                    "zx": zx, "ax": ax, "px": px, "pa": pa, "aa": aa, "mp": mp, "ma": ma,
+                    "act_dims": act_dims, "groups": tr["groups"], "old_lp": old_lp,
                 })
 
         norm_advs, rets = compute_climate_normalized_gae(
@@ -888,7 +1281,6 @@ def train_hierarchical_ppo(
             tt["adv"] = torch.tensor(adv_np, dtype=torch.float32, device=device)
             tt["ret"] = torch.tensor(ret_np, dtype=torch.float32, device=device)
 
-        # Variable-topology PPO update (minibatch across trajectories)
         model.train()
         mb_steps = 128
         approx_kl_per_dim = 0.0
@@ -904,15 +1296,31 @@ def train_hierarchical_ppo(
                     dist_p, dist_a, val = model.forward_trajectory(
                         tt["zx"][sl], tt["ax"][sl], tt["px"][sl], tt["groups"]
                     )
-                    lp = dist_p.log_prob(tt["pa"][sl]).sum(dim=-1) + dist_a.log_prob(tt["aa"][sl]).sum(dim=-1)
-                    ratio = torch.exp(torch.clamp(lp - tt["old_lp"][sl], -5.0, 5.0))
-                    adv_b = tt["adv"][sl]
-                    surr1 = ratio * adv_b
-                    surr2 = torch.clamp(ratio, 1.0 - clip_eps, 1.0 + clip_eps) * adv_b
-                    p_loss = -torch.min(surr1, surr2).mean()
                     v_loss = 0.5 * ((val - tt["ret"][sl]) ** 2).mean()
-                    ent = (dist_p.entropy().sum(dim=-1) + dist_a.entropy().mean(dim=-1)).mean()
-                    loss = p_loss + 0.5 * v_loss - 0.004 * ent
+
+                    act_mask = tt["act_dims"][sl] > 0.5
+                    if bool(torch.any(act_mask)):
+                        mp_s = tt["mp"][sl][act_mask]
+                        ma_s = tt["ma"][sl][act_mask]
+                        ad_s = tt["act_dims"][sl][act_mask]
+                        lp = (
+                            (dist_p.log_prob(tt["pa"][sl])[act_mask] * mp_s).sum(dim=-1)
+                            + (dist_a.log_prob(tt["aa"][sl])[act_mask] * ma_s).sum(dim=-1)
+                        )
+                        ratio = torch.exp(torch.clamp(lp - tt["old_lp"][sl][act_mask], -5.0, 5.0))
+                        adv_b = tt["adv"][sl][act_mask]
+                        surr1 = ratio * adv_b
+                        surr2 = torch.clamp(ratio, 1.0 - clip_eps, 1.0 + clip_eps) * adv_b
+                        p_loss = -torch.min(surr1, surr2).mean()
+                        ent = (
+                            (
+                                (dist_p.entropy()[act_mask] * mp_s).sum(dim=-1)
+                                + (dist_a.entropy()[act_mask] * ma_s).sum(dim=-1)
+                            ) / torch.clamp(ad_s, min=1.0)
+                        ).mean()
+                        loss = p_loss + 0.5 * v_loss - 0.003 * ent
+                    else:
+                        loss = 0.5 * v_loss
 
                     opt.zero_grad()
                     loss.backward()
@@ -922,49 +1330,32 @@ def train_hierarchical_ppo(
             with torch.no_grad():
                 kl_vals = []
                 for tt in traj_tensors:
+                    act_mask = tt["act_dims"] > 0.5
+                    if not bool(torch.any(act_mask)):
+                        continue
                     dp, da, _ = model.forward_trajectory(tt["zx"], tt["ax"], tt["px"], tt["groups"])
-                    new_lp = dp.log_prob(tt["pa"]).sum(dim=-1) + da.log_prob(tt["aa"]).sum(dim=-1)
-                    log_r = torch.clamp(new_lp - tt["old_lp"], -5.0, 5.0)
-                    # Schulman unbiased non-negative KL estimator: E[(r - 1) - log r] / n_dims
+                    new_lp = (dp.log_prob(tt["pa"]) * tt["mp"]).sum(dim=-1) + (da.log_prob(tt["aa"]) * tt["ma"]).sum(dim=-1)
+                    log_r = torch.clamp(new_lp[act_mask] - tt["old_lp"][act_mask], -5.0, 5.0)
                     kl_step = (torch.exp(log_r) - 1.0) - log_r
-                    kl_vals.append(float((kl_step / float(tt["n_dims"])).mean().item()))
-                approx_kl_per_dim = float(np.mean(kl_vals))
+                    kl_vals.append(float((kl_step / torch.clamp(tt["act_dims"][act_mask], min=1.0)).mean().item()))
+                approx_kl_per_dim = float(np.mean(kl_vals)) if kl_vals else 0.0
             if approx_kl_per_dim > 0.025:
                 break
 
-        mean_pa = float(np.mean([np.abs(tr["plant_actions"]).mean() for tr in trajs]))
-        mean_aa = float(np.mean([np.abs(tr["ahu_actions"]).mean() for tr in trajs]))
+        act_frac = float(np.mean([
+            ((tr["plant_masks"].sum(axis=-1) + tr["ahu_masks"].sum(axis=-1)) > 0.5).mean()
+            for tr in trajs
+        ]))
         print(
             f"[Iter {it:02d}/{n_iters}] train_mean={np.mean([t['total_r'] for t in trajs]):.4f} "
-            f"| kl/d={approx_kl_per_dim:.4f} | |a_p|={mean_pa:.3f} |a_a|={mean_aa:.3f} "
+            f"| kl/d={approx_kl_per_dim:.4f} | active_steps={act_frac*100:.1f}% "
             f"| std_p={np.exp(model.log_std_plant.detach().cpu().numpy()).round(3)} "
             f"std_a={math.exp(float(model.log_std_ahu.detach().cpu().item())):.3f} | {time.time()-t_it:.1f}s",
             flush=True,
         )
 
-        # Deterministic unseen-building OOF validation every 3 iters (and final iter)
         if (it % 3 == 0) or (it == n_iters):
-            w_eval = model.export_numpy()
-            with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
-                val_tasks = [
-                    (str(s), str(repo_dir), str(data_root), w_eval, None, None, n_steps, macro_steps, True, 0, base_key)
-                    for s in val_scens
-                ]
-                val_res = list(ex.map(_rollout_worker, val_tasks))
-            val_mean = float(np.mean([r["total_r"] for r in val_res]))
-            gain_vs_base = val_mean - base_val
-            wins = sum(1 for r, b in zip(val_res, base_res) if r["total_r"] > b["total_r"] + 1e-5)
-            losses = sum(1 for r, b in zip(val_res, base_res) if r["total_r"] < b["total_r"] - 1e-5)
-            print(
-                f"  >>> VAL OOF ({len(val_scens)} unseen scens): {val_mean:.4f} "
-                f"| gain_vs_{base_cls.name}={gain_vs_base:+.4f} | W/L={wins}/{losses}",
-                flush=True,
-            )
-            if val_mean > best_val + 1e-6:
-                best_val = val_mean
-                best_weights = w_eval
-                out_weights.write_text(json.dumps(best_weights, separators=(",", ":")), encoding="utf-8")
-                print(f"  >>> NEW BEST saved to {out_weights} ({out_weights.stat().st_size:,} bytes)", flush=True)
+            _run_val_gate(f"Iter {it:02d}", model.export_numpy())
 
     return best_val, base_val
 
@@ -975,11 +1366,13 @@ if __name__ == "__main__":
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--batch-scenarios", type=int, default=None)
     ap.add_argument("--steps", type=int, default=2016)
+    ap.add_argument("--train-steps", type=int, default=1152)
     ap.add_argument("--hold", type=int, default=MACRO_STEPS)
-    ap.add_argument("--lr", type=float, default=3e-4)
+    ap.add_argument("--lr", type=float, default=2.5e-4)
     ap.add_argument("--split", choices=["building_fold", "scenario"], default="building_fold")
     ap.add_argument("--fold", type=int, default=1)
     ap.add_argument("--base-policy", choices=["crown_v4", "apex_v3"], default="crown_v4")
+    ap.add_argument("--no-warmup", action="store_true")
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
     train_hierarchical_ppo(
@@ -988,10 +1381,12 @@ if __name__ == "__main__":
         n_workers=args.workers,
         batch_scenarios=args.batch_scenarios,
         n_steps=args.steps,
+        train_steps=args.train_steps,
         macro_steps=args.hold,
         lr=args.lr,
         split_mode=args.split,
         fold_id=args.fold,
         seed=args.seed,
         base_policy=args.base_policy,
+        warmup_from_snapshots=not args.no_warmup,
     )

@@ -109,8 +109,8 @@ def build_submit_crown_v4_notebook() -> dict:
         "            for p in sorted(root.rglob('hierarchical_ppo_weights.json')):\n"
         "                try:\n"
         "                    data = json.loads(p.read_text(encoding='utf-8'))\n"
-        "                    if isinstance(data, dict) and data.get('arch') == 'entity_factored_v2':\n"
-        "                        print('Loaded Entity-Factored RL weights from:', p)\n"
+        "                    if isinstance(data, dict) and data.get('arch') in ('entity_factored_v3', 'entity_factored_v2'):\n"
+        "                        print('Loaded Entity-Factored RL weights from:', p, '| arch:', data.get('arch'))\n"
         "                        return data\n"
         "                except Exception:\n"
         "                    continue\n"
@@ -180,15 +180,16 @@ def build_train_ppo_notebook() -> dict:
     srcs = {m: _read_mod(m) for m in EMBED_MODULES}
 
     md_source = (
-        "# Train Entity-Factored Hierarchical Residual PPO on NextGen Crown v4 Base (Kaggle GPU/CPU)\n\n"
-        "- **Base Foundation:** `NextGenCrownV4Policy` (`2R2C ARX` + `Online 8-Feat RLS` + `CtrlY` Group RLS + "
-        "`262 K` deep setback + `-8 K` drift clip + 5% Economizer + Hot-Night Gentle Ramp + `0.80` response prior + "
-        "Zero-Burner `310 K` Free-Coast + Tank-vs-ASHP + `5-Step Shielded MPC`). "
-        "**Tuyệt đối không dùng `Data v3`, không dùng `wu_weights`.**\n"
-        "- **Entity-Factored Architecture:** `zone_net` (chia sẻ cho mọi `Z` phòng) + `ahu_net` (chia sẻ cho mọi `K` AHU) + "
-        "`plant_net` (đa giờ bồn nước & preconditioning) với Zero-Init Identity và Hard Comfort Shield.\n"
-        "- **Climate-Normalized GAE Advantage & Building-Disjoint OOF Split:** Đánh giá OOF trên **2 tòa nhà hoàn toàn ẩn** (`building_train_2`, `building_train_5`), `batch_scenarios=10` (2 kịch bản/khí hậu).\n"
-        "- **Output:** Xuất `/kaggle/working/hierarchical_ppo_weights.json` (`< 100 KB` pure-NumPy, `0 torch` khi inference) gắn thẳng vào `submit_nextgen_crown_v4_inference_only.ipynb`.\n"
+        "# Train 2-Stage Active-Masked Entity-Factored RL on NextGen Crown v4 Base (Kaggle GPU/CPU)\n\n"
+        "- **Base Foundation:** `NextGenCrownV4Policy` (`0.00971` Public LB; Zero-Init Identity `0.000000` parity).\n"
+        "- **3 Positive-Oracle Supervisory Axes + Active Masking (`entity_factored_v3`):**\n"
+        "  1. `rl_precond_delta_h` (`02:30–05:30` weekday pre-dawn, conditioned on `CtrlY` `_n_heat` convergence: `+0.5h` Day-1 vs `-0.35h` Learned).\n"
+        "  2. `rl_tank_bias_k` (active heating / high pump differential pressure `_last_pump_dp` vs EOD discharge).\n"
+        "  3. `rl_ahu_relax_k` (shielded internal-margin `[0, +0.026K]` & EOD coast `[0, +0.035K]` strictly inside `comfort_band`).\n"
+        "- **2-Stage Fast Learning:**\n"
+        "  - **Stage 1 (~5 min):** Leak-free Snapshot Counterfactual Oracle Warm-Start on training buildings.\n"
+        "  - **Stage 2 (~45–60 min):** Active-Masked On-Policy Clipped PPO (`train_steps=1152`, `val_steps=2016` on 2 unseen holdout buildings).\n"
+        "- **Output:** `/kaggle/working/hierarchical_ppo_weights.json` (`< 100 KB` pure-NumPy, `0 torch` at inference) ready to attach to `submit_nextgen_crown_v4_inference_only.ipynb`.\n"
     )
 
     write_lines = "\n".join(
@@ -201,11 +202,11 @@ def build_train_ppo_notebook() -> dict:
         "CODE_DIR = Path('/tmp/sbc_ppo') if Path('/kaggle/working').exists() else (Path(tempfile.gettempdir()) / 'sbc_ppo')\n"
         "CODE_DIR.mkdir(parents=True, exist_ok=True)\n\n"
         f"{write_lines}\n\n"
-        "print('OK: NextGen Crown v4 + PPO modules written to', CODE_DIR)\n"
+        "print('OK: NextGen Crown v4 + 2-Stage Active-Masked RL modules written to', CODE_DIR)\n"
     )
 
     cell2_source = (
-        "# Cell 2: Train Entity-Factored Hierarchical Residual PPO on NextGen Crown v4 Base (GPU + CPU rollouts)\n"
+        "# Cell 2: Train 2-Stage Active-Masked Entity RL on NextGen Crown v4 Base (Snapshot Warm-Start -> Masked PPO)\n"
         "import json, os, sys, subprocess, tempfile\n"
         "from pathlib import Path\n\n"
         "os.environ.setdefault('WRAPT_DISABLE_EXTENSIONS', 'true')\n"
@@ -240,18 +241,20 @@ def build_train_ppo_notebook() -> dict:
         "best_val, base_val = train_hierarchical_ppo(\n"
         "    repo_dir=CODE_DIR,\n"
         "    data_root=DATA_ROOT,\n"
-        "    n_iters=18,\n"
+        "    n_iters=12,\n"
         "    n_workers=4,\n"
         "    batch_scenarios=10,  # 2 scenarios/climate across all 5 climates\n"
         "    n_steps=2016,\n"
-        "    macro_steps=6,  # 6..12 steps (30..60m hold)\n"
-        "    lr=3e-4,\n"
+        "    train_steps=1152,    # 4-day rollout covering Day-1 + Learned CtrlY + Weekend\n"
+        "    macro_steps=6,       # 30m supervisory hold\n"
+        "    lr=2.5e-4,\n"
         "    split_mode='building_fold',\n"
         "    fold_id=1,\n"
         "    base_policy='crown_v4',\n"
+        "    warmup_from_snapshots=True,\n"
         "    out_weights=OUT_WEIGHTS,\n"
         ")\n"
-        "print(f'DONE | base(nextgen_crown_v4)={base_val:.4f} | best_ppo={best_val:.4f} | gain={best_val - base_val:+.4f}')\n"
+        "print(f'DONE | base(nextgen_crown_v4)={base_val:.4f} | best_rl={best_val:.4f} | gain={best_val - base_val:+.4f}')\n"
         "print(f'Saved pure-NumPy weights: {OUT_WEIGHTS} ({OUT_WEIGHTS.stat().st_size:,} bytes)')\n"
     )
 

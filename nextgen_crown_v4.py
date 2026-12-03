@@ -194,6 +194,7 @@ class NextGenCrownV4Policy(NextGenApexV3CleanBasePolicy):
         # [C5] Pump saturation tracking & optional theta[:, 5]-only 0.80 prior (preserves envelope theta[:, :2] at 0.75)
         self._last_low: np.ndarray | None = None
         self._last_pump_dp = 0.0
+        self.rl_ahu_relax_k = np.zeros(max(self.num_ahus, 1), dtype=float)
         if self._c5_gain_enabled and bool(self.parameters.get("c5_theta5_only", True)):
             ratio = float(self.parameters.get("adaptive_response_scale", 0.80)) / max(
                 float(self.parameters.get("response_scale", 0.75)), 1e-6
@@ -205,6 +206,22 @@ class NextGenCrownV4Policy(NextGenApexV3CleanBasePolicy):
                 self.arx_theta[:, 5] *= ratio
                 self.arx_theta[:, 3] *= ratio
                 self.arx_prior = self.arx_theta[:, 5].copy()
+
+    def set_rl_macro_action(self, plant_action_2d, ahu_band_actions=None, ahu_relax_actions=None):
+        """Apply bounded hierarchical RL residuals (supports both legacy band shift and positive-Oracle margin/EOD relax)."""
+        super().set_rl_macro_action(plant_action_2d, ahu_band_actions=ahu_band_actions)
+        if ahu_relax_actions is not None:
+            ar = np.clip(np.asarray(ahu_relax_actions, dtype=float).reshape(-1), 0.0, 1.0)
+            if ar.size == self.num_ahus:
+                self.rl_ahu_relax_k = ar
+            elif ar.size == 1:
+                self.rl_ahu_relax_k = np.full(max(self.num_ahus, 1), float(ar[0]), dtype=float)
+            elif ar.size > 0:
+                self.rl_ahu_relax_k = np.full(max(self.num_ahus, 1), float(np.mean(ar)), dtype=float)
+            else:
+                self.rl_ahu_relax_k = np.zeros(max(self.num_ahus, 1), dtype=float)
+        else:
+            self.rl_ahu_relax_k = np.zeros(max(self.num_ahus, 1), dtype=float)
 
     # ------------------------------------------------------------------
     # [C5b] Vacancy confirmation horizon
@@ -955,6 +972,49 @@ class NextGenCrownV4Policy(NextGenApexV3CleanBasePolicy):
                     low[grp] = np.minimum(high[grp] - 0.15, low[grp] + shift)
                 elif shift < -1e-6:
                     high[grp] = np.maximum(low[grp] + 0.15, high[grp] + shift)
+
+        # Positive-Oracle RL Internal-Margin & EOD Coast Relaxation (strictly INSIDE [cb_lo+0.006, cb_hi-0.006])
+        if (
+            mode
+            and not getattr(self, "_cur_step_empty_relaxed", False)
+            and np.any(self.rl_ahu_relax_k > 1e-6)
+        ):
+            hr_cur = float(self.plan_hour)
+            elapsed = (hr_cur - self.start_hour) % 24.0 if np.isfinite(hr_cur) else 0.0
+            rem_close = (self.end_hour - hr_cur) % 24.0 if np.isfinite(hr_cur) else 99.0
+            in_eod = 0.0 < rem_close <= 0.75
+            if elapsed >= 1.0 or in_eod:
+                cb_lo, cb_hi = float(self.comfort_band[0]), float(self.comfort_band[1])
+                err_arr = np.where(np.isfinite(self.model_error), np.maximum(self.model_error, 0.0), 1.0)
+                calm_zone = (
+                    (temperature >= cb_lo + 0.015)
+                    & (temperature <= cb_hi - 0.015)
+                    & (err_arr <= 0.06)
+                )
+                if np.any(calm_zone):
+                    low = low.copy()
+                    high = high.copy()
+                    r_scale = 0.035 if (0.0 < rem_close <= 0.50) else 0.026
+                    allow_low_relax = (self._cur_oat_c >= 10.0) or (0.0 < rem_close <= 0.50)
+                    for ahu_i, grp in enumerate(self.groups):
+                        if not grp.size or ahu_i >= self.rl_ahu_relax_k.size:
+                            continue
+                        u_rel = float(self.rl_ahu_relax_k[ahu_i])
+                        if u_rel <= 1e-6:
+                            continue
+                        # Group safety shield: abort relaxation if any zone in group is currently violating comfort_band
+                        tg_cur = temperature[grp]
+                        if bool(np.any((tg_cur < cb_lo) | (tg_cur > cb_hi))):
+                            continue
+                        cz = calm_zone[grp]
+                        if not np.any(cz):
+                            continue
+                        dk = r_scale * u_rel
+                        hi_g = high[grp]
+                        high[grp] = np.where(cz, np.minimum(cb_hi - 0.006, hi_g + dk), hi_g)
+                        if allow_low_relax:
+                            lo_g = low[grp]
+                            low[grp] = np.where(cz, np.maximum(cb_lo + 0.006, lo_g - dk), lo_g)
 
         return low, high, mode
 
