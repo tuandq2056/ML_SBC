@@ -1,23 +1,20 @@
-"""Entity-Factored Active-Masked Hierarchical Residual RL (2-Stage: Snapshot Warm-Start + Masked PPO).
+"""Phase-Factored Semi-MDP Options with Paired Control-Variate GePPO (`smdp_options_v4`).
 
-Designed for `NextGenCrownV4Policy` (Public LB `0.00971`) grounded in the 4-table Kaggle Verification Audit:
-- Low-level 5-min controller: `NextGenCrownV4Policy` (`2R2C ARX` + `Online 8-Feat RLS` + `CtrlY` Group RLS +
-  `262 K` setback + `-8 K` drift clip + 5% Economizer + Hot-Night Gentle Ramp + `0.80` response prior +
-  True Zero-Burner `310 K` Free-Coast + Tank-vs-ASHP + `5-Step Hard-Shielded MPC`).
-- High-level Supervisory Layer 3 (`hold = 6` steps = 30 min, 100% Pure-NumPy `< 100 KB`, `0 PyTorch` at inference):
-  * `zone_net` (`Z x 10 -> 24`): per-zone comfort margins, `T_slow - T`, `free_drift`, `OAT - T`, `theta[:, 5]`,
-    `model_error`, `log(area)`, online RLS residual, violation flag, `[mean, max]` pooled per AHU & globally.
-  * `ahu_net` (`K x 9 + 48 -> 32 -> 1`): includes `CtrlY` group convergence (`_n_heat`, `_ctrly_heat_rate`,
-    `_y_started`) -> outputs positive-Oracle **Internal-Margin & EOD Coast Relaxation** `rl_ahu_relax_k in [0, 1]^K`
-    (eliminating the always-negative band-squeezing axis proven `-0.007..-0.018` in `[BANG 3B]`).
-  * `plant_net` (`16 + 48 + 64 -> 48 -> 32 -> 2`): includes true weekday flag, weekend-corrected TOU price (`0` on
-    Sat/Sun), and realized pump differential pressure `_last_pump_dp` -> outputs `[rl_precond_delta_h, rl_tank_bias_k]`.
-- **Active Action Masking (`compute_active_masks`)**: zeros out inactive actions during rollout & inference AND
-  masks inactive dimensions out of PPO `log_prob` / `entropy`, eliminating the 70-85% dead-step gradient noise.
-- **2-Stage Training Pipeline**:
-  * Stage 1: Leak-free Snapshot Counterfactual Oracle Warm-Start on training buildings (learns opposite-sign
-    `P1 +0.5h` vs `P2 -0.35h` preconditioning, high-pump-dp `tank +10K`, and calm-afternoon/EOD `relax` in minutes).
-  * Stage 2: Active-Masked On-Policy Clipped PPO with Climate-Normalized GAE on continuous multi-day rollouts.
+Theoretical Foundation (Sutton, Precup & Singh 1999 SMDP Options + Control Variates + Queeney et al. NeurIPS 2021 GePPO):
+- Low-level 5-min closed-loop controller $\\pi_0$: `NextGenCrownV4Policy` (`0.00971` Public LB; 2R2C ARX + Online RLS +
+  `CtrlY` Group RLS + 5-Step Hard-Shielded MPC + Zero-Burner `310 K` Free-Coast + Tank-vs-ASHP).
+- High-level Semi-MDP Supervisory Policy $\\pi_\\theta = (\\pi_{\\theta_1}, \\pi_{\\theta_2}, \\pi_{\\theta_3})$ over 4 disjoint daily renewal windows:
+  1. `O1_PRECOND` (`rem_open ~ 4.0h -> elapsed = 1.5h`): 1 decision/morning before `CtrlY` locks; Squashed Gaussian
+     $a_1 = \\tanh(u_1) \\in (-1, 1) \\mapsto \\Delta h_{\\text{precond}} \\in (-0.35\\text{h}, +1.0\\text{h})$.
+  2. `O2_OCC_MORN` (`07:30 -> 12:00`) & `O2_OCC_PEAK` (`12:00 -> rem_close = 0.75h`): 1 decision per tariff regime;
+     factored Squashed Gaussian $a_{\\text{tank}} = \\tanh(u_0) \\in (-1, 1)$ & Logistic-Normal $a_{\\text{relax}} = \\sigma(-3 + u_1) \\in (0, 1)$.
+  3. `O3_EOD_COAST` (`rem_close = 0.75h -> end_hour + 0.25h`): 1 decision before closing; factored $(a_{\\text{eod\\_tank}}, a_{\\text{eod\\_relax}})$.
+  4. `P0_PASSIVE` (Night, Weekends, Empty Holidays): strict $\\pi_0$ identity ($u \\equiv 0$).
+- Zero-Variance Exogenous Cancellation & Exact Metric Alignment:
+  * Exact deterministic $\\pi_0$ per-step rewards $r_{s,t}^{\\text{base}}$ serve as Paired Control Variates ($\\Delta r_m = R_m(\\pi_\\theta) - R_m(\\pi_0)$),
+    eliminating neural Critic $V_\\phi(s)$ approximation error while preserving raw unweighted competition reward units.
+  * Compact Linear + Low-Rank Residual Option Networks (`544` total parameters, `< 6 KB` pure-NumPy JSON, `0 PyTorch` at inference)
+    optimized via Per-Factor Clipped GePPO + Exact Closed-Form Reference KL Anchor toward $\\pi_0$.
 """
 from __future__ import annotations
 
@@ -466,13 +463,477 @@ class HierarchicalRLInferencePolicy(NextGenApexV3CleanBasePolicy):
         return super().get_action(flat_obs)
 
 
+# ==============================================================================
+# PHASE-FACTORED SEMI-MDP OPTIONS (`smdp_options_v4` — 0 PyTorch Pure-NumPy)
+# ==============================================================================
+O1_DIM = 10               # O1_PRECOND dimensionless physical + CtrlY context
+O2_DIM = 12               # O2_OCCUPIED (Morning & Peak) plant/margin + Markov _relax context
+O3_DIM = 10               # O3_EOD_COAST free-drift + tank surplus + margin context
+SMDP_HID_DIM = 12         # Compact low-rank nonlinear residual bottleneck
+RELAX_PRIOR_LOGIT = -3.0  # sigmoid(-3.0) = 0.0474 (~0.0012 K near-zero anchor, 0 clipping!)
+
+
+def _ortho_np(rng: np.random.Generator, in_d: int, out_d: int, gain: float = 1.0) -> np.ndarray:
+    m = rng.standard_normal((in_d, out_d)).astype(np.float32)
+    q, r = np.linalg.qr(m if in_d >= out_d else m.T)
+    d = np.sign(np.diag(r))
+    d = np.where(d == 0.0, 1.0, d)
+    q = q * d[None, :]
+    w = q if in_d >= out_d else q.T
+    return (w * gain).astype(np.float32)
+
+
+def make_zero_init_smdp_weights(seed: int = 42) -> dict[str, Any]:
+    """Create a Zero-Init `smdp_options_v4` pure-NumPy weights dict (`< 6 KB`, bit-for-bit Crown v4 identity)."""
+    rng = np.random.default_rng(seed)
+
+    def _r(arr: np.ndarray):
+        return np.round(arr.astype(np.float64), 6).tolist()
+
+    def _head(in_d: int, out_d: int) -> dict[str, Any]:
+        return {
+            "w_lin": np.zeros((in_d, out_d), dtype=np.float64).tolist(),
+            "b_out": np.zeros(out_d, dtype=np.float64).tolist(),
+            "w1": _r(_ortho_np(rng, in_d, SMDP_HID_DIM, gain=1.0)),
+            "b1": np.zeros(SMDP_HID_DIM, dtype=np.float64).tolist(),
+            "w2": np.zeros((SMDP_HID_DIM, out_d), dtype=np.float64).tolist(),
+        }
+
+    return {
+        "arch": "smdp_options_v4",
+        "zero_init_identity": True,
+        "macro_steps": MACRO_STEPS,
+        "relax_prior": float(RELAX_PRIOR_LOGIT),
+        "o1": _head(O1_DIM, 1),
+        "o2": _head(O2_DIM, 2),
+        "o3": _head(O3_DIM, 2),
+    }
+
+
+def _decode_dow(pol, obs_arr: np.ndarray) -> int:
+    """Decode day-of-week `0=Mon .. 6=Sun` (`-1` if unavailable) from `dow_sin_000`/`dow_cos_000`."""
+    fmap = getattr(pol, "field_index", {})
+    ds_idx = fmap.get("dow_sin_000")
+    dc_idx = fmap.get("dow_cos_000")
+    if ds_idx is None or dc_idx is None or ds_idx >= obs_arr.size or dc_idx >= obs_arr.size:
+        return -1
+    sv, cv = float(obs_arr[ds_idx]), float(obs_arr[dc_idx])
+    if not (math.isfinite(sv) and math.isfinite(cv)) or (abs(sv) + abs(cv) < 1e-6):
+        return -1
+    rad = math.atan2(sv, cv) % (2.0 * math.pi)
+    return int(round(rad * 7.0 / (2.0 * math.pi))) % 7
+
+
+def _compute_ahu_calm_shield(pol, obs_arr: np.ndarray) -> tuple[np.ndarray, float]:
+    """Return `(mask_ahu_K, calm_zone_frac)` enforcing fast zone comfort & observer error shields."""
+    n_ahus = max(int(pol.num_ahus), 1)
+    mask_a = np.zeros(n_ahus, dtype=np.float32)
+    zt = pol._zone_temperatures(obs_arr)
+    if zt.size == 0:
+        return mask_a, 0.0
+    cb_lo, cb_hi = float(pol.comfort_band[0]), float(pol.comfort_band[1])
+    err_arr = np.where(np.isfinite(pol.model_error), np.maximum(pol.model_error, 0.0), 1.0)
+    calm_z = (zt >= cb_lo + 0.015) & (zt <= cb_hi - 0.015) & (err_arr <= 0.06)
+    calm_frac = float(np.mean(calm_z))
+    if not np.any(calm_z):
+        return mask_a, calm_frac
+    for k in range(n_ahus):
+        grp = pol.groups[k] if k < len(pol.groups) else np.empty(0, dtype=int)
+        if grp.size:
+            tg = zt[grp]
+            if (not bool(np.any((tg < cb_lo) | (tg > cb_hi)))) and bool(np.any(calm_z[grp])):
+                mask_a[k] = 1.0
+    return mask_a, calm_frac
+
+
+def compute_smdp_option_mask(pol, obs_arr: np.ndarray, opt_type: str) -> np.ndarray:
+    """Compute binary physical active mask for Option `o1` `(1,)`, `o2` `(2,)`, or `o3` `(2,)`."""
+    outside_ahu = np.array([
+        pol._temperature(obs_arr, i, "outside_air_temperature_sensor", 290.0)
+        for i in pol.outside_obs
+    ], dtype=np.float64)
+    oat_c = (float(np.mean(outside_ahu)) - 273.15) if outside_ahu.size else _safe_float(getattr(pol, "_cur_oat_c", 15.0), 15.0)
+
+    if opt_type == "o1":
+        y_started = getattr(pol, "_y_started", None)
+        all_started = bool(y_started is not None and len(y_started) > 0 and np.all(y_started))
+        is_wkday = bool(pol._is_confirmed_weekday(obs_arr)) if hasattr(pol, "_is_confirmed_weekday") else True
+        return np.array([1.0 if (is_wkday and not all_started) else 0.0], dtype=np.float32)
+
+    pump_dp = _safe_float(getattr(pol, "_last_pump_dp", 0.0), 0.0)
+    last_reheat = float(np.sum(pol.history[-1]["reheat"])) if getattr(pol, "history", None) else 0.0
+    recent_heat = (pol.step_count - getattr(pol, "last_heating_step", -999)) <= 6
+    mask_a, _ = _compute_ahu_calm_shield(pol, obs_arr)
+    relax_ok = 1.0 if float(np.sum(mask_a)) > 0.5 else 0.0
+
+    if opt_type == "o2":
+        tank_ok = 1.0 if (pump_dp > 0.05 or last_reheat > 10.0 or recent_heat or oat_c < 8.0) else 0.0
+        return np.array([tank_ok, relax_ok], dtype=np.float32)
+
+    tank_k, water_valid = pol._tank_observation(obs_arr)
+    is_tank = getattr(pol, "_is_tank_boiler", None)
+    eod_tank_ok = 1.0 if ((is_tank is True and water_valid and tank_k > 314.0) or pump_dp > 0.05 or recent_heat) else 0.0
+    return np.array([eod_tank_ok, relax_ok], dtype=np.float32)
+
+
+def extract_smdp_option_context(
+    pol,
+    obs_arr: np.ndarray,
+    opt_type: str,
+    prev_oat_c: float | None,
+    dt_hours: float = 1.0,
+) -> tuple[np.ndarray, float]:
+    """Extract dimensionless, Markov-sufficient physical context for SMDP Option `o1`, `o2`, or `o3`."""
+    zt = pol._zone_temperatures(obs_arr)
+    if zt.size == 0:
+        zt = np.full(max(int(pol.n_zones), 1), 294.0, dtype=np.float64)
+    cb_lo, cb_hi = float(pol.comfort_band[0]), float(pol.comfort_band[1])
+    n_ahus = max(int(pol.num_ahus), 1)
+
+    outside_ahu = np.array([
+        pol._temperature(obs_arr, i, "outside_air_temperature_sensor", 290.0)
+        for i in pol.outside_obs
+    ], dtype=np.float64)
+    if outside_ahu.size == 0:
+        outside_ahu = np.full(n_ahus, 290.0, dtype=np.float64)
+    oat_k = _safe_float(float(np.mean(outside_ahu)), 290.0)
+    oat_c = oat_k - 273.15
+    d_oat = 0.0 if prev_oat_c is None else (oat_c - prev_oat_c) / max(float(dt_hours), 1.0 / 12.0)
+
+    slow_t = pol.slow_temperature if getattr(pol, "slow_temperature", None) is not None else zt
+    tank_k, water_valid = pol._tank_observation(obs_arr)
+    tank_k = _safe_float(float(tank_k), 325.0)
+    is_tank = getattr(pol, "_is_tank_boiler", None)
+    tank_sign = 1.0 if is_tank is True else (-1.0 if is_tank is False else 0.0)
+
+    hr = _safe_float(pol._hour(obs_arr), (pol.start_hour + pol.step_count / 12.0) % 24.0)
+    hr_idx = int(math.floor(hr)) % 24
+    is_wkday = bool(pol._is_confirmed_weekday(obs_arr)) if hasattr(pol, "_is_confirmed_weekday") else True
+    tou_norm = ((_TOU_ELEC[hr_idx] - 16.0) / 4.0) if is_wkday else 0.0
+    carb_norm = (_CARBON_HR[hr_idx] - 87.8) / 17.0
+
+    if opt_type == "o1":
+        gap_cold = np.maximum(cb_lo - zt, 0.0)
+        gap_warm = np.maximum(zt - cb_hi, 0.0)
+        gap_mean = float(np.mean(gap_cold)) / 5.0
+        gap_max = float(np.max(gap_cold)) / 8.0
+        warm_mean = float(np.mean(gap_warm)) / 4.0
+        mass_lag = float(np.mean(slow_t - zt)) / 3.0
+
+        dow = _decode_dow(pol, obs_arr)
+        post_wknd_sign = 1.0 if dow == 0 else -1.0  # +1 Monday (post-63h weekend cold soak), -1 Tue-Fri (7h weeknight)
+
+        n_heat_arr = getattr(pol, "_n_heat", None)
+        y_min_h = max(1, int(pol.parameters.get("y_min_heat", 8))) if hasattr(pol, "parameters") else 8
+        max_nh = int(np.max(n_heat_arr)) if (n_heat_arr is not None and len(n_heat_arr) > 0) else 0
+        ctrly_prog = 2.0 * min(float(max_nh) / float(y_min_h), 1.0) - 1.0
+
+        margin = float(pol.parameters.get("comfort_margin", 0.08)) if hasattr(pol, "parameters") else 0.08
+        target_sc = cb_lo + margin
+        fb_max = 0.0
+        lrn_max = 0.0
+        for k, grp in enumerate(pol.groups):
+            tg = float(np.mean(zt[grp])) if grp.size else float(np.mean(zt))
+            ok_k = float(outside_ahu[k]) if k < outside_ahu.size else oat_k
+            if hasattr(pol, "_ctrly_coldstart_lead_hours"):
+                try:
+                    fb_max = max(fb_max, float(pol._ctrly_coldstart_lead_hours(tg, ok_k, target_sc)))
+                except Exception:
+                    pass
+            rdy = bool(n_heat_arr is not None and k < len(n_heat_arr) and int(n_heat_arr[k]) >= y_min_h)
+            if rdy and hasattr(pol, "_ctrly_lead_steps"):
+                try:
+                    lrn_max = max(lrn_max, float(pol._ctrly_lead_steps(k, tg, ok_k, target_sc, 43)) / 12.0)
+                except Exception:
+                    pass
+        lead_req_norm = max(fb_max, lrn_max) / 3.5
+        raw = np.array([
+            (oat_c - 5.0) / 15.0,
+            d_oat / 3.0,
+            gap_mean,
+            gap_max,
+            warm_mean,
+            mass_lag,
+            lead_req_norm,
+            post_wknd_sign,
+            ctrly_prog,
+            post_wknd_sign * gap_mean,
+        ], dtype=np.float32)
+    elif opt_type == "o2":
+        pump_dp = _safe_float(getattr(pol, "_last_pump_dp", 0.0), 0.0)
+        err_arr = np.where(np.isfinite(pol.model_error), np.maximum(pol.model_error, 0.0), 0.05)
+        _, calm_frac = _compute_ahu_calm_shield(pol, obs_arr)
+        relax_arr = getattr(pol, "_relax", None)
+        relax_mean = float(np.mean(relax_arr)) / 0.04 if (relax_arr is not None and len(relax_arr) > 0) else 0.0
+        raw = np.array([
+            (oat_c - 15.0) / 15.0,
+            d_oat / 3.0,
+            tou_norm,
+            carb_norm,
+            tank_sign,
+            (tank_k - 328.0) / 15.0,
+            pump_dp / 20.0,
+            float(np.min(zt - cb_lo)) / 1.5,
+            float(np.min(cb_hi - zt)) / 1.5,
+            calm_frac,
+            float(np.mean(err_arr)) * 10.0,
+            relax_mean,
+        ], dtype=np.float32)
+    else:
+        outside_z = outside_ahu[pol.zone_ahu] if outside_ahu.size >= n_ahus else np.full(zt.size, oat_k)
+        ref_obs = getattr(pol, "reference_observer", pol)
+        if getattr(ref_obs, "slow_temperature", None) is None:
+            ref_obs.slow_temperature = slow_t.copy()
+        try:
+            free = ref_obs._free_drift(zt, outside_z, True)
+        except Exception:
+            free = np.zeros_like(zt)
+        _, calm_frac = _compute_ahu_calm_shield(pol, obs_arr)
+        tank_surplus = ((tank_k - 315.0) / 25.0) if (is_tank is True and water_valid) else 0.0
+        occ_raw = _safe_float(obs_arr[pol.occupancy_index], 0.0) if pol.occupancy_index is not None else 0.0
+        raw = np.array([
+            (oat_c - 15.0) / 15.0,
+            float(np.mean(free)) / 0.5,
+            float(np.min(free)) / 0.5,
+            float(np.max(free)) / 0.5,
+            float(np.min(zt - cb_lo)) / 1.0,
+            float(np.min(cb_hi - zt)) / 1.0,
+            calm_frac,
+            tank_surplus,
+            tou_norm,
+            math.log1p(max(occ_raw, 0.0)) / 5.0,
+        ], dtype=np.float32)
+
+    x_clean = np.clip(np.nan_to_num(raw, nan=0.0, posinf=4.0, neginf=-4.0), -4.0, 4.0).astype(np.float32)
+    return x_clean, oat_c
+
+
+class SMDPOptionNumpyActor:
+    """Pure-NumPy 3-Option Semi-MDP Actor (`smdp_options_v4`, 0 PyTorch, exact bijective pushforwards)."""
+
+    def __init__(self, weights: dict[str, Any]):
+        self.arch = str(weights.get("arch", "smdp_options_v4"))
+        self.zero_init_identity = bool(weights.get("zero_init_identity", False))
+        self.relax_prior = float(weights.get("relax_prior", RELAX_PRIOR_LOGIT))
+        self.heads: dict[str, dict[str, np.ndarray]] = {}
+        for k in ("o1", "o2", "o3"):
+            hw = weights[k]
+            self.heads[k] = {
+                "w_lin": np.asarray(hw["w_lin"], dtype=np.float32),
+                "b_out": np.asarray(hw["b_out"], dtype=np.float32),
+                "w1": np.asarray(hw["w1"], dtype=np.float32),
+                "b1": np.asarray(hw["b1"], dtype=np.float32),
+                "w2": np.asarray(hw["w2"], dtype=np.float32),
+            }
+
+    def latent_mean(self, opt_type: str, x: np.ndarray) -> np.ndarray:
+        h = self.heads[opt_type]
+        xv = np.asarray(x, dtype=np.float32).reshape(-1)
+        raw = xv @ h["w_lin"] + h["b_out"] + np.tanh(xv @ h["w1"] + h["b1"]) @ h["w2"]
+        mu_res = 3.5 * np.tanh(raw / 3.5)
+        if opt_type == "o1":
+            return mu_res.astype(np.float32)
+        return np.array([mu_res[0], self.relax_prior + mu_res[1]], dtype=np.float32)
+
+    @staticmethod
+    def squash_latent(opt_type: str, u: np.ndarray) -> np.ndarray:
+        uv = np.asarray(u, dtype=np.float32).reshape(-1)
+        if opt_type == "o1":
+            return np.array([math.tanh(float(np.clip(uv[0], -8.0, 8.0)))], dtype=np.float32)
+        a0 = math.tanh(float(np.clip(uv[0], -8.0, 8.0)))
+        a1 = 1.0 / (1.0 + math.exp(-float(np.clip(uv[1], -15.0, 15.0))))
+        return np.array([a0, a1], dtype=np.float32)
+
+    def sample_or_act(
+        self,
+        opt_type: str,
+        x: np.ndarray,
+        deterministic: bool = True,
+        std_vec: np.ndarray | None = None,
+        rng: np.random.Generator | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Return `(action_squashed, latent_u, latent_mu)`."""
+        mu = self.latent_mean(opt_type, x)
+        if deterministic and self.zero_init_identity:
+            zeros = np.zeros_like(mu, dtype=np.float32)
+            return zeros, mu, mu
+        if deterministic or std_vec is None or rng is None:
+            u = mu.copy()
+        else:
+            eps = rng.normal(0.0, 1.0, size=mu.shape).astype(np.float32)
+            u = (mu + np.asarray(std_vec, dtype=np.float32) * eps).astype(np.float32)
+        act = self.squash_latent(opt_type, u)
+        return act, u, mu
+
+
+class SMDPOptionRuntime:
+    """Canonical 4-Regime Daily Semi-MDP Scheduler shared identically across Training, Val & Inference."""
+
+    def __init__(
+        self,
+        actor: SMDPOptionNumpyActor | None,
+        base_key: str = "crown_v4",
+        deterministic: bool = True,
+        std_map: dict[str, np.ndarray] | None = None,
+        rng: np.random.Generator | None = None,
+        record_events: bool = False,
+    ):
+        self.actor = actor
+        self.base_key = str(base_key)
+        self.deterministic = bool(deterministic)
+        self.std_map = std_map or {}
+        self.rng = rng
+        self.record_events = bool(record_events)
+        self.reset()
+
+    def reset(self):
+        self.logical_opt = "PASSIVE"
+        self.cur_pa = np.zeros(2, dtype=np.float32)
+        self.cur_rel = 0.0
+        self.eod_settle_rem = 0
+        self.hr0_offset: float | None = None
+        self.prev_ctx_oat: float | None = None
+        self.last_ctx_step = 0
+        self.open_event: dict[str, Any] | None = None
+        self.events: list[dict[str, Any]] = []
+
+    def _close_open_event(self, st: int):
+        if self.open_event is not None:
+            self.open_event["t_end"] = int(st)
+            self.events.append(self.open_event)
+            self.open_event = None
+
+    def step_before_action(self, pol, obs_arr: np.ndarray, st: int = 0):
+        n_ahus = max(int(pol.num_ahus), 1)
+        if self.actor is None or (self.deterministic and self.actor.zero_init_identity):
+            _apply_policy_macro_action(pol, np.zeros(2, dtype=np.float32), np.zeros(n_ahus, dtype=np.float32), self.base_key)
+            return
+
+        mode = bool(pol.comfort_now_index is not None and obs_arr[pol.comfort_now_index] > 0.5)
+        soon = bool(pol.comfort_soon_index is not None and obs_arr[pol.comfort_soon_index] > 0.5)
+        is_wkday = bool(pol._is_confirmed_weekday(obs_arr)) if hasattr(pol, "_is_confirmed_weekday") else True
+        empty_rel = bool(getattr(pol, "_cur_step_empty_relaxed", False))
+        hr = _safe_float(pol._hour(obs_arr), (pol.start_hour + pol.step_count / 12.0) % 24.0)
+        if self.hr0_offset is None:
+            self.hr0_offset = (hr - float(st) / 12.0) % 24.0
+        abs_hours = self.hr0_offset + float(st) / 12.0
+        cal_day = int(math.floor((abs_hours + 1e-6) / 24.0))
+        day_end_st = int(round(((cal_day + 1) * 24.0 - self.hr0_offset) * 12.0))
+        rem_open = (pol.start_hour - hr) % 24.0
+        elapsed = (hr - pol.start_hour) % 24.0
+        rem_close = (pol.end_hour - hr) % 24.0
+
+        sub_stage = "PASSIVE"
+        target_logical = "PASSIVE"
+        if mode and not empty_rel:
+            self.eod_settle_rem = 3
+            if 0.0 < rem_close <= 0.75:
+                target_logical = "O3"
+                sub_stage = "O3_ACTIVE"
+            elif elapsed < 1.50:
+                if self.logical_opt == "O1":
+                    target_logical = "O1"
+                    sub_stage = "O1_SETTLE"
+                else:
+                    target_logical = "PASSIVE"
+                    sub_stage = "PASSIVE"
+            elif hr < 12.0:
+                target_logical = "O2_MORN"
+                sub_stage = "O2_ACTIVE"
+            else:
+                target_logical = "O2_PEAK"
+                sub_stage = "O2_ACTIVE"
+        else:
+            if empty_rel:
+                self.eod_settle_rem = 0
+                if self.open_event is not None and self.open_event["opt_type"] == "o1":
+                    self.open_event["mask"][:] = 0.0
+                target_logical = "PASSIVE"
+                sub_stage = "P8_EMPTY"
+            elif self.eod_settle_rem > 0 and self.logical_opt == "O3":
+                self.eod_settle_rem -= 1
+                target_logical = "O3"
+                sub_stage = "O3_SETTLE"
+            elif is_wkday and (0.0 < rem_open <= 4.10):
+                if rem_open <= 1.0 + 1e-3 and pol.comfort_soon_index is not None and not soon:
+                    if self.open_event is not None and self.open_event["opt_type"] == "o1":
+                        self.open_event["mask"][:] = 0.0
+                    target_logical = "PASSIVE"
+                    sub_stage = "P8_EMPTY"
+                else:
+                    target_logical = "O1"
+                    sub_stage = "O1_ACTIVE"
+
+        if target_logical != self.logical_opt:
+            self._close_open_event(st)
+            self.logical_opt = target_logical
+            self.cur_pa = np.zeros(2, dtype=np.float32)
+            self.cur_rel = 0.0
+
+            if sub_stage in ("O1_ACTIVE", "O2_ACTIVE", "O3_ACTIVE"):
+                opt_key = "o1" if target_logical == "O1" else ("o2" if target_logical.startswith("O2") else "o3")
+                dt_h = max((st - self.last_ctx_step) / 12.0, 1.0 / 12.0)
+                x_ctx, self.prev_ctx_oat = extract_smdp_option_context(
+                    pol, obs_arr, opt_key, self.prev_ctx_oat, dt_hours=dt_h
+                )
+                self.last_ctx_step = st
+                mask = compute_smdp_option_mask(pol, obs_arr, opt_key)
+                s_vec = self.std_map.get(opt_key)
+                act, u_lat, mu_lat = self.actor.sample_or_act(
+                    opt_key, x_ctx, deterministic=self.deterministic, std_vec=s_vec, rng=self.rng
+                )
+
+                if opt_key == "o1":
+                    self.cur_pa = np.array([float(act[0] * mask[0]), 0.0], dtype=np.float32)
+                    self.cur_rel = 0.0
+                    is_mon = _decode_dow(pol, obs_arr) == 0
+                    ptag = "O1_PRECOND_DAY1" if is_mon else "O1_PRECOND_LRN"
+                elif opt_key == "o2":
+                    self.cur_pa = np.array([0.0, float(act[0] * mask[0])], dtype=np.float32)
+                    self.cur_rel = float(act[1] * mask[1])
+                    ptag = "O2_OCC_MORN" if target_logical == "O2_MORN" else "O2_OCC_PEAK"
+                else:
+                    self.cur_pa = np.array([0.0, float(act[0] * mask[0])], dtype=np.float32)
+                    self.cur_rel = float(act[1] * mask[1])
+                    ptag = "O3_EOD_COAST"
+
+                if self.record_events:
+                    self.open_event = {
+                        "opt_type": opt_key,
+                        "phase_tag": ptag,
+                        "t_start": int(st),
+                        "t_end": int(st) + 1,
+                        "day_idx": int(cal_day),
+                        "day_end_st": int(day_end_st),
+                        "x": x_ctx,
+                        "u": u_lat,
+                        "act": act * mask,
+                        "mask": mask,
+                        "behav_mu": mu_lat,
+                        "behav_std": np.asarray(s_vec if s_vec is not None else np.ones_like(mu_lat) * 0.1, dtype=np.float32),
+                    }
+
+        if sub_stage in ("O1_SETTLE", "O3_SETTLE", "PASSIVE", "P8_EMPTY"):
+            pa_use = np.zeros(2, dtype=np.float32)
+            aa_use = np.zeros(n_ahus, dtype=np.float32)
+        else:
+            pa_use = self.cur_pa
+            if self.cur_rel > 1e-6 and mode and not empty_rel:
+                ma_step, _ = _compute_ahu_calm_shield(pol, obs_arr)
+                aa_use = (self.cur_rel * ma_step).astype(np.float32)
+            else:
+                aa_use = np.zeros(n_ahus, dtype=np.float32)
+
+        _apply_policy_macro_action(pol, pa_use, aa_use, self.base_key)
+
+    def finalize(self, total_steps: int) -> list[dict[str, Any]]:
+        self._close_open_event(total_steps)
+        return self.events
+
+
 if NextGenCrownV4Policy is not None:
     class CrownV4HierarchicalRLPolicy(NextGenCrownV4Policy):
-        """Deployable Pure-NumPy Active-Masked Entity-Factored Hierarchical RL Policy on NextGen Crown v4 Base.
-
-        Uses `entity_factored_v3` positive-Oracle mapping (`ahu_relax_actions` + active masks; falls back
-        gracefully to legacy `ahu_band_actions` if loaded with an `entity_factored_v2` JSON).
-        """
+        """Deployable Pure-NumPy Semi-MDP Options / Entity-Factored RL Policy on NextGen Crown v4 Base (0 PyTorch)."""
 
         name = "crown_v4_hierarchical_ppo"
         WEIGHTS_DICT: dict | None = None
@@ -487,11 +948,22 @@ if NextGenCrownV4Policy is not None:
             macro_steps: int | None = None,
         ):
             w = weights if weights is not None else self.WEIGHTS_DICT
-            self._actor = EntityFactoredNumpyActor(w) if w is not None else None
+            self._arch = str(w.get("arch", "smdp_options_v4")) if isinstance(w, dict) else "none"
+            self._smdp_actor = SMDPOptionNumpyActor(w) if (isinstance(w, dict) and self._arch == "smdp_options_v4") else None
+            self._smdp_runtime = (
+                SMDPOptionRuntime(self._smdp_actor, base_key="crown_v4", deterministic=True)
+                if self._smdp_actor is not None
+                else None
+            )
+            self._actor = (
+                EntityFactoredNumpyActor(w)
+                if (isinstance(w, dict) and self._arch in ("entity_factored_v3", "entity_factored_v2"))
+                else None
+            )
             if macro_steps is not None:
                 self._macro_steps = max(1, int(macro_steps))
-            elif self._actor is not None:
-                self._macro_steps = max(1, int(self._actor.macro_steps))
+            elif isinstance(w, dict) and "macro_steps" in w:
+                self._macro_steps = max(1, int(w["macro_steps"]))
             else:
                 self._macro_steps = max(1, int(self.DEFAULT_MACRO_STEPS))
             super().__init__(building_meta_data, action_spec, parameters=parameters)
@@ -500,10 +972,14 @@ if NextGenCrownV4Policy is not None:
             super().reset()
             self._macro_step_idx = 0
             self._prev_oat_c = None
+            if self._smdp_runtime is not None:
+                self._smdp_runtime.reset()
 
         def get_action(self, obs):
             flat_obs = np.asarray(obs, dtype=float).reshape(-1)
-            if self._actor is not None and (self._macro_step_idx % self._macro_steps == 0):
+            if self._smdp_runtime is not None:
+                self._smdp_runtime.step_before_action(self, flat_obs, st=self._macro_step_idx)
+            elif self._actor is not None and (self._macro_step_idx % self._macro_steps == 0):
                 st, self._prev_oat_c = extract_entity_macro_state(
                     self, flat_obs, self._prev_oat_c, macro_steps=self._macro_steps
                 )
@@ -882,8 +1358,75 @@ def _rollout_worker(args):
     }
 
 
+def _smdp_rollout_worker(args):
+    """Execute one episode under `SMDPOptionRuntime` (or Base when `weights_np is None`) and record option events."""
+    scen_dir_str, repo_str, data_root_str, weights_np, std_map_np, n_steps, deterministic, seed, base_key = args
+    for p in (data_root_str, repo_str):
+        if p and p not in sys.path:
+            sys.path.insert(0, p)
+    os.chdir(data_root_str)
+
+    import gin
+    gin.clear_config()
+    from smart_buildings.evaluate import create_building_meta_data, load_hybrid_environment
+
+    rng = np.random.default_rng(seed)
+    sc_path = Path(scen_dir_str)
+    env = load_hybrid_environment(sc_path / "config.gin")
+    env.metrics_path = None
+    env._occupancy_normalization_constant = 125.0
+    obs, _ = env.reset()
+    bldg_meta = create_building_meta_data(env, sc_path)
+    aspec = env.action_spec()
+
+    base_cls = BASE_POLICY_MAP.get(str(base_key), NextGenCrownV4Policy or NextGenApexV3CleanBasePolicy)
+    pol = base_cls(bldg_meta, aspec)
+    actor = SMDPOptionNumpyActor(weights_np) if weights_np is not None else None
+    runtime = (
+        SMDPOptionRuntime(
+            actor,
+            base_key=str(base_key),
+            deterministic=bool(deterministic),
+            std_map=std_map_np,
+            rng=rng,
+            record_events=True,
+        )
+        if actor is not None
+        else None
+    )
+
+    n_steps = int(n_steps)
+    step_r = np.zeros(n_steps, dtype=np.float64)
+    step_cmf = np.zeros(n_steps, dtype=np.float64)
+    for st in range(n_steps):
+        obs_arr = np.asarray(obs, dtype=float).reshape(-1)
+        if runtime is not None:
+            runtime.step_before_action(pol, obs_arr, st=st)
+        act = pol.get_action(obs_arr)
+        obs, r, _, _, _ = env.step(act)
+        step_r[st] = float(r)
+        try:
+            rr = env.reward_function.compute_reward(env.building.reward_info)
+            step_cmf[st] = float(rr.normalized_productivity_regret)
+        except Exception:
+            pass
+
+    events = runtime.finalize(n_steps) if runtime is not None else []
+    del env, pol
+    gc.collect()
+    return {
+        "scenario": f"{sc_path.parts[-2]}/{sc_path.parts[-1]}",
+        "building": sc_path.parts[-2],
+        "climate": sc_path.name.split("_")[0],
+        "step_r": step_r,
+        "step_cmf": step_cmf,
+        "total_r": float(np.sum(step_r)),
+        "events": events,
+    }
+
+
 def _eval_val_snapshots_worker(args):
-    """Capture weak-spot snapshots on one scenario once, then evaluate Base vs RL Actor decisions side-by-side."""
+    """Capture frozen SMDP Renewal-Boundary snapshots on an unseen scenario & compare Base vs RL Option decisions."""
     scen_dir_str, repo_str, data_root_str, weights_np, rollout_steps, horizon, macro_steps, base_key = args
     for p in (data_root_str, repo_str):
         if p and p not in sys.path:
@@ -908,49 +1451,53 @@ def _eval_val_snapshots_worker(args):
     aspec = env.action_spec()
     base_cls = BASE_POLICY_MAP.get(str(base_key), NextGenCrownV4Policy or NextGenApexV3CleanBasePolicy)
     pol = base_cls(bldg_meta, aspec)
-    actor = EntityFactoredNumpyActor(weights_np) if weights_np is not None else None
+
+    is_smdp = isinstance(weights_np, dict) and weights_np.get("arch") == "smdp_options_v4"
+    smdp_actor = SMDPOptionNumpyActor(weights_np) if is_smdp else None
+    legacy_actor = EntityFactoredNumpyActor(weights_np) if (weights_np is not None and not is_smdp) else None
 
     captured: dict[str, dict[str, Any]] = {}
-    prev_oat = None
-    for st in range(rollout_steps):
+    for st in range(int(rollout_steps)):
         obs_arr = np.asarray(obs, dtype=float).reshape(-1)
-        if st % macro_steps == 0:
-            state_d, prev_oat = extract_entity_macro_state(pol, obs_arr, prev_oat, macro_steps=macro_steps)
-        else:
-            state_d = None
         hr = float(pol._hour(obs_arr))
         rem_open = (pol.start_hour - hr) % 24.0
+        elapsed = (hr - pol.start_hour) % 24.0
         rem_close = (pol.end_hour - hr) % 24.0
         is_wkday = pol._is_confirmed_weekday(obs_arr) if hasattr(pol, "_is_confirmed_weekday") else True
         mode = bool(obs_arr[pol.comfort_now_index] > 0.5) if pol.comfort_now_index is not None else False
-        soon = bool(obs_arr[pol.comfort_soon_index] > 0.5) if pol.comfort_soon_index is not None else False
+        empty_rel = bool(getattr(pol, "_cur_step_empty_relaxed", False))
 
-        if st <= rollout_steps - horizon - 1 and is_wkday:
+        rem_steps = int(rollout_steps) - st - 1
+        if rem_steps >= 12 and is_wkday and not empty_rel:
             pos_key = None
-            if "P1_PREDAWN_DAY1" not in captured and abs(rem_open - 2.5) < 0.04:
-                pos_key = "P1_PREDAWN_DAY1"
+            opt_hor = int(horizon)
+            is_mon = _decode_dow(pol, obs_arr) == 0
+            if "O1_PRECOND_DAY1" not in captured and (not mode) and is_mon and (3.85 <= rem_open <= 4.10):
+                pos_key = "O1_PRECOND_DAY1"
+                opt_hor = min(66, rem_steps)
             elif (
-                "P2_PREDAWN_LRN" not in captured
-                and "P1_PREDAWN_DAY1" in captured
-                and (st - captured["P1_PREDAWN_DAY1"]["step"] >= 240)
-                and abs(rem_open - 2.5) < 0.04
+                "O1_PRECOND_LRN" not in captured
+                and (not is_mon)
+                and (not mode)
+                and (3.85 <= rem_open <= 4.10)
             ):
-                pos_key = "P2_PREDAWN_LRN"
-            elif "P3_SOON_0500" not in captured and st >= 144 and soon and (not mode) and abs(rem_open - 1.0) < 0.04:
-                pos_key = "P3_SOON_0500"
-            elif "P4_MORN_1030" not in captured and st >= 144 and mode and abs(hr - 10.5) < 0.04:
-                pos_key = "P4_MORN_1030"
-            elif "P5_PEAK_1400" not in captured and st >= 144 and mode and abs(hr - 14.0) < 0.04:
-                pos_key = "P5_PEAK_1400"
-            elif "P6_EOD_1815" not in captured and st >= 144 and mode and abs(rem_close - 0.75) < 0.04:
-                pos_key = "P6_EOD_1815"
+                pos_key = "O1_PRECOND_LRN"
+                opt_hor = min(66, rem_steps)
+            elif "O2_OCC_MORN" not in captured and st >= 80 and mode and (1.50 <= elapsed <= 1.65) and (rem_close > 0.75):
+                pos_key = "O2_OCC_MORN"
+                opt_hor = min(54, rem_steps)
+            elif "O2_OCC_PEAK" not in captured and st >= 140 and mode and (12.0 <= hr <= 12.15) and (rem_close > 0.75):
+                pos_key = "O2_OCC_PEAK"
+                opt_hor = min(54, rem_steps)
+            elif "O3_EOD_COAST" not in captured and st >= 200 and mode and (0.60 <= rem_close <= 0.75):
+                pos_key = "O3_EOD_COAST"
+                opt_hor = min(12, rem_steps)
 
-            if pos_key is not None:
-                if state_d is None:
-                    state_d, prev_oat = extract_entity_macro_state(pol, obs_arr, prev_oat, macro_steps=macro_steps)
+            if pos_key is not None and opt_hor >= 8:
                 captured[pos_key] = {
                     "step": st,
                     "hour": round(hr, 2),
+                    "horizon": int(opt_hor),
                     "obs": obs_arr.copy(),
                     "pol": copy.deepcopy(pol),
                     "env": _clone_env_fast(env),
@@ -963,6 +1510,7 @@ def _eval_val_snapshots_worker(args):
     rows = []
     for pos_key, snap in sorted(captured.items()):
         b_seed = 88000 + snap["step"]
+        h_use = int(snap["horizon"])
         res_pair = {}
         first_act = (0.0, 0.0, 0.0)
         for tag, use_rl in (("base", False), ("rl", True)):
@@ -972,21 +1520,37 @@ def _eval_val_snapshots_worker(args):
             env_b = _clone_env_fast(snap["env"])
             pol_b = copy.deepcopy(snap["pol"])
             obs_b = snap["obs"].copy()
+            rt_b = (
+                SMDPOptionRuntime(smdp_actor, base_key=str(base_key), deterministic=True, record_events=True)
+                if (use_rl and smdp_actor is not None)
+                else None
+            )
             prev_oat_b = None
             tot_r = tot_cmf = 0.0
-            for k in range(horizon):
-                if k % macro_steps == 0:
-                    if use_rl and actor is not None:
+            for k in range(h_use):
+                if rt_b is not None:
+                    rt_b.step_before_action(pol_b, obs_b, st=snap["step"] + k)
+                    if k == 0:
+                        pre_h = float(getattr(pol_b, "rl_precond_delta_h", 0.0))
+                        tnk_k = float(getattr(pol_b, "rl_tank_bias_k", 0.0))
+                        rel_u = float(np.mean(getattr(pol_b, "rl_ahu_relax_k", np.zeros(1))))
+                        first_act = (pre_h, tnk_k, rel_u)
+                elif use_rl and legacy_actor is not None:
+                    if k % max(1, int(macro_steps)) == 0:
                         st_b, prev_oat_b = extract_entity_macro_state(pol_b, obs_b, prev_oat_b, macro_steps=macro_steps)
                         mp, ma = compute_active_masks(pol_b, obs_b)
-                        pa, aa = actor.act(st_b)
+                        pa, aa = legacy_actor.act(st_b)
                         pa_eff, aa_eff = pa * mp, aa * ma
                         _apply_policy_macro_action(pol_b, pa_eff, aa_eff, str(base_key))
                         if k == 0:
-                            first_act = (float(pa_eff[0]), float(pa_eff[1]), float(np.mean(aa_eff)))
-                    else:
-                        n_ahus = max(pol_b.num_ahus, 1)
-                        _apply_policy_macro_action(pol_b, np.zeros(2, np.float32), np.zeros(n_ahus, np.float32), str(base_key))
+                            first_act = (
+                                float(getattr(pol_b, "rl_precond_delta_h", 0.0)),
+                                float(getattr(pol_b, "rl_tank_bias_k", 0.0)),
+                                float(np.mean(aa_eff)),
+                            )
+                else:
+                    n_ahus = max(pol_b.num_ahus, 1)
+                    _apply_policy_macro_action(pol_b, np.zeros(2, np.float32), np.zeros(n_ahus, np.float32), str(base_key))
                 act_b = pol_b.get_action(obs_b)
                 obs_b, r_b, _, _, _ = env_b.step(act_b)
                 obs_b = np.asarray(obs_b, dtype=float).reshape(-1)
@@ -1001,11 +1565,12 @@ def _eval_val_snapshots_worker(args):
             "scenario": scen_label,
             "position": pos_key,
             "hour": snap["hour"],
-            "p0_precond": round(first_act[0], 4),
-            "p1_tank": round(first_act[1], 4),
+            "horizon_m": int(h_use * 5),
+            "precond_h": round(first_act[0], 4),
+            "tank_bias_K": round(first_act[1], 4),
             "ahu_relax": round(first_act[2], 4),
-            "base_3h_r": round(res_pair["base"][0], 5),
-            "rl_3h_r": round(res_pair["rl"][0], 5),
+            "base_opt_r": round(res_pair["base"][0], 5),
+            "rl_opt_r": round(res_pair["rl"][0], 5),
             "delta_r": round(res_pair["rl"][0] - res_pair["base"][0], 5),
             "delta_cmf": round(res_pair["rl"][1] - res_pair["base"][1], 5),
         })
@@ -1261,30 +1826,155 @@ def _fit_warmstart_actor(model, warm_samples: list[dict[str, Any]], device, epoc
     return last_loss
 
 
-def train_hierarchical_ppo(
+def _build_smdp_torch_policy_cls():
+    """Lazily define PyTorch `SMDPOptionTorchPolicy` (`544` params) so inference stays 0-torch."""
+    import torch
+    import torch.nn as nn
+
+    class _OptionHead(nn.Module):
+        def __init__(self, init_d: dict[str, Any]):
+            super().__init__()
+            w1_t = torch.tensor(init_d["w1"], dtype=torch.float32)
+            in_d, hid_d = w1_t.shape
+            out_d = len(init_d["b_out"])
+            self.w_lin = nn.Parameter(torch.zeros((in_d, out_d), dtype=torch.float32))
+            self.b_out = nn.Parameter(torch.zeros(out_d, dtype=torch.float32))
+            self.w1 = nn.Parameter(w1_t.clone())
+            self.b1 = nn.Parameter(torch.zeros(hid_d, dtype=torch.float32))
+            self.w2 = nn.Parameter(torch.zeros((hid_d, out_d), dtype=torch.float32))
+            self.register_buffer("w1_init", w1_t.clone())
+
+        def forward_res(self, x: torch.Tensor) -> torch.Tensor:
+            raw = x @ self.w_lin + self.b_out + torch.tanh(x @ self.w1 + self.b1) @ self.w2
+            return 3.5 * torch.tanh(raw / 3.5)
+
+        def ridge_penalty(self) -> torch.Tensor:
+            return (
+                1e-3 * (self.w_lin ** 2).sum()
+                + 1e-3 * (self.b_out ** 2).sum()
+                + 5e-3 * (self.w2 ** 2).sum()
+                + 5e-4 * ((self.w1 - self.w1_init) ** 2).sum()
+            )
+
+        def export_dict(self) -> dict[str, Any]:
+            def _r(arr: np.ndarray):
+                return np.round(arr.astype(np.float64), 6).tolist()
+
+            return {
+                "w_lin": _r(self.w_lin.detach().cpu().numpy()),
+                "b_out": _r(self.b_out.detach().cpu().numpy()),
+                "w1": _r(self.w1.detach().cpu().numpy()),
+                "b1": _r(self.b1.detach().cpu().numpy()),
+                "w2": _r(self.w2.detach().cpu().numpy()),
+            }
+
+    class SMDPOptionTorchPolicy(nn.Module):
+        def __init__(self, seed: int = 42, relax_prior: float = RELAX_PRIOR_LOGIT):
+            super().__init__()
+            init_w = make_zero_init_smdp_weights(seed=seed)
+            self.relax_prior = float(relax_prior)
+            self.heads = nn.ModuleDict({
+                "o1": _OptionHead(init_w["o1"]),
+                "o2": _OptionHead(init_w["o2"]),
+                "o3": _OptionHead(init_w["o3"]),
+            })
+
+        def forward_latent(self, opt_type: str, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+            """Return `(mu_latent, mu_residual)` matching `SMDPOptionNumpyActor.latent_mean` to `< 1e-6`."""
+            mu_res = self.heads[opt_type].forward_res(x)
+            if opt_type == "o1":
+                return mu_res, mu_res
+            mu_lat = torch.stack([mu_res[:, 0], self.relax_prior + mu_res[:, 1]], dim=-1)
+            return mu_lat, mu_res
+
+        def export_numpy(self, zero_init_identity: bool = False) -> dict[str, Any]:
+            return {
+                "arch": "smdp_options_v4",
+                "zero_init_identity": bool(zero_init_identity),
+                "macro_steps": MACRO_STEPS,
+                "relax_prior": float(self.relax_prior),
+                "o1": self.heads["o1"].export_dict(),
+                "o2": self.heads["o2"].export_dict(),
+                "o3": self.heads["o3"].export_dict(),
+            }
+
+    return SMDPOptionTorchPolicy
+
+
+def compute_telescoping_smdp_returns(
+    events: list[dict[str, Any]],
+    step_r: np.ndarray,
+    step_cmf: np.ndarray,
+    base_step_r: np.ndarray,
+    base_step_cmf: np.ndarray,
+    gamma_opt: float = 0.20,
+) -> tuple[list[dict[str, Any]], float, float]:
+    """Compute exact Paired Control-Variate option differential returns `dr` and same-day SMDP returns `dG`.
+
+    Guarantees telescoping conservation: `sum(ev['dr']) + passive_dr == sum(step_r - base_step_r)`.
+    """
+    n_total = min(len(step_r), len(base_step_r))
+    diff_r = step_r[:n_total] - base_step_r[:n_total]
+    diff_cmf = step_cmf[:n_total] - base_step_cmf[:n_total]
+
+    out_evs = [dict(ev) for ev in events]
+    accounted_mask = np.zeros(n_total, dtype=bool)
+    for idx, ev in enumerate(out_evs):
+        t0 = max(0, min(int(ev["t_start"]), n_total))
+        next_t0 = int(out_evs[idx + 1]["t_start"]) if idx + 1 < len(out_evs) else n_total
+        raw_day_end = int(ev.get("day_end_st", (int(ev["day_idx"]) + 1) * 288))
+        day_end = min(max(raw_day_end, t0), n_total)
+        acct_end = max(min(int(ev["t_end"]), n_total), min(next_t0, day_end))
+        acct_end = max(t0, min(acct_end, n_total))
+        accounted_mask[t0:acct_end] = True
+        ev["acct_end"] = int(acct_end)
+        ev["dr"] = float(np.sum(diff_r[t0:acct_end]))
+        ev["dcmf"] = float(np.sum(diff_cmf[t0:acct_end]))
+
+    for idx in reversed(range(len(out_evs))):
+        ev = out_evs[idx]
+        tail = 0.0
+        if idx + 1 < len(out_evs) and int(out_evs[idx + 1]["day_idx"]) == int(ev["day_idx"]):
+            tail = float(gamma_opt) * float(out_evs[idx + 1]["dG"])
+        ev["dG"] = float(ev["dr"]) + tail
+
+    passive_dr = float(np.sum(diff_r[~accounted_mask]))
+    passive_dcmf = float(np.sum(diff_cmf[~accounted_mask]))
+    return out_evs, passive_dr, passive_dcmf
+
+
+def _phys_action_summary(opt_type: str, act_vec: np.ndarray) -> tuple[float, float, float]:
+    """Convert unit SMDP option actions into physical `(precond_h, tank_K, relax_u)`."""
+    av = np.asarray(act_vec, dtype=np.float64).reshape(-1)
+    if opt_type == "o1":
+        a0 = float(av[0])
+        return (a0 * (1.0 if a0 >= 0.0 else 0.35), 0.0, 0.0)
+    a_t = float(av[0])
+    a_r = float(av[1]) if av.size > 1 else 0.0
+    return (0.0, a_t * (10.0 if a_t >= 0.0 else 6.0), a_r)
+
+
+def train_smdp_options(
     repo_dir: Path,
     data_root: Path | None = None,
-    n_iters: int = 15,
-    n_workers: int = 8,
-    batch_scenarios: int | None = None,
+    n_iters: int = 12,
+    n_workers: int = 4,
+    batch_scenarios: int | None = 10,
     n_steps: int = 2016,
-    train_steps: int | None = None,
-    macro_steps: int = MACRO_STEPS,
-    lr: float = 1.5e-4,
-    gamma: float = 0.985,
-    gae_lambda: float = 0.95,
-    clip_eps: float = 0.2,
-    ppo_epochs: int = 5,
+    train_steps: int | None = 1080,
+    lr: float = 2.5e-3,
+    gamma_opt: float = 0.20,
+    clip_eps: float = 0.20,
+    beta_anchor: float = 0.04,
+    ppo_epochs: int = 8,
+    replay_window: int = 2,
     split_mode: str = "building_fold",
     fold_id: int = 1,
     seed: int = 42,
     out_weights: Path | None = None,
     base_policy: str = "crown_v4",
-    warmup_from_snapshots: bool = False,
-    warm_rollout_steps: int = 1152,
-    warm_horizon: int = 36,
-):
-    """Active-Masked Hierarchical RL Trainer with Integrated Weak-Spot Phase & Snapshot Diagnostics."""
+) -> tuple[float, float]:
+    """Train Phase-Factored SMDP Options (`smdp_options_v4`) via Paired Control-Variate GePPO + KL Anchor."""
     import csv
     import torch
     import torch.nn as nn
@@ -1292,13 +1982,15 @@ def train_hierarchical_ppo(
     if data_root is None:
         data_root = repo_dir
     if train_steps is None:
-        train_steps = min(int(n_steps), 1152)
+        train_steps = min(int(n_steps), 1080)
+    else:
+        train_steps = int(train_steps)
 
     torch.manual_seed(seed)
     np.random.seed(seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    EntityFactoredActorCritic = _build_entity_actor_critic_cls()
+    SMDPOptionTorchPolicy = _build_smdp_torch_policy_cls()
     all_scens = sorted([p.parent for p in (data_root / "smart_buildings" / "training_scenarios").rglob("config.gin")])
     train_scens, val_scens = _select_train_val_scenarios(all_scens, split_mode=split_mode, fold_id=fold_id)
     base_key = str(base_policy)
@@ -1310,6 +2002,7 @@ def train_hierarchical_ppo(
     out_dir.mkdir(parents=True, exist_ok=True)
     log_path = out_dir / "rl_train_log.txt"
     val_csv_path = out_dir / "rl_val_details.csv"
+    opt_csv_path = out_dir / "rl_option_decisions_val.csv"
     snap_csv_path = out_dir / "rl_snapshot_decisions.csv"
     log_path.write_text("", encoding="utf-8")
 
@@ -1318,30 +2011,49 @@ def train_hierarchical_ppo(
         with log_path.open("a", encoding="utf-8") as fh:
             fh.write(msg + "\n")
 
+    model = SMDPOptionTorchPolicy(seed=seed).to(device)
+    n_params = sum(p.numel() for p in model.parameters())
     _log(
-        f"Active-Masked Entity RL v3 (Base={base_cls.name}) | device={device} | split={split_mode}(f{fold_id}) "
-        f"| train={len(train_scens)} scens ({train_steps}s) | val={len(val_scens)} scens ({n_steps}s) | hold={macro_steps} ({macro_steps*5}m)"
+        f"Phase-Factored SMDP Options v4 (Base={base_cls.name}, params={n_params}) | device={device} "
+        f"| split={split_mode}(f{fold_id}) | train={len(train_scens)} scens ({train_steps}s) "
+        f"| val={len(val_scens)} scens ({n_steps}s) | lr={lr:.4g} | replay={replay_window}"
     )
 
-    model = EntityFactoredActorCritic(macro_steps=macro_steps).to(device)
     mp_method = "fork" if os.name != "nt" else "spawn"
     ctx = multiprocessing.get_context(mp_method)
-    best_weights = model.export_numpy()
+
+    # Save strict Zero-Init identity weights initially (0.000000 bit-for-bit Crown v4 parity)
+    best_weights = model.export_numpy(zero_init_identity=True)
     out_weights.write_text(json.dumps(best_weights, separators=(",", ":")), encoding="utf-8")
 
-    # --- Iteration 0: Deterministic OOF Baseline on Unseen Validation Buildings ---
+    # --- Step 0a: Exact Deterministic Base Reference on Unseen Validation Buildings ---
     t0 = time.time()
     with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
-        base_tasks = [
-            (str(s), str(repo_dir), str(data_root), None, None, None, n_steps, macro_steps, True, 0, base_key)
+        val_base_tasks = [
+            (str(s), str(repo_dir), str(data_root), None, None, int(n_steps), True, 0, base_key)
             for s in val_scens
         ]
-        base_res = list(ex.map(_rollout_worker, base_tasks))
-    base_val = float(np.mean([r["total_r"] for r in base_res]))
+        val_base_res = list(ex.map(_smdp_rollout_worker, val_base_tasks))
+    base_val = float(np.mean([r["total_r"] for r in val_base_res]))
     best_val = base_val
-    _log(f"[Iter 00 | BASE {base_cls.name}] val_mean_{n_steps} = {base_val:.4f} ({time.time()-t0:.1f}s)")
-    for r in base_res:
+    base_val_map = {r["scenario"]: r for r in val_base_res}
+    _log(f"[Iter 00a | VAL BASE {base_cls.name}] val_mean_{n_steps} = {base_val:.4f} ({time.time()-t0:.1f}s)")
+    for r in val_base_res:
         _log(f"    {r['scenario']:30s}: {r['total_r']:8.4f}")
+
+    # --- Step 0b: Exact Deterministic Base Control-Variate Cache on Training Buildings ---
+    t_tb = time.time()
+    with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
+        trn_base_tasks = [
+            (str(s), str(repo_dir), str(data_root), None, None, int(train_steps), True, 0, base_key)
+            for s in train_scens
+        ]
+        trn_base_res = list(ex.map(_smdp_rollout_worker, trn_base_tasks))
+    base_trn_map = {r["scenario"]: r for r in trn_base_res}
+    _log(
+        f"[Iter 00b | TRAIN CONTROL-VARIATE CACHE] cached {len(trn_base_res)} train scens "
+        f"(mean={np.mean([r['total_r'] for r in trn_base_res]):.4f}) in {time.time()-t_tb:.1f}s"
+    )
 
     train_by_clim: dict[str, list[Path]] = {}
     for s in train_scens:
@@ -1349,48 +2061,63 @@ def train_hierarchical_ppo(
     clim_keys = sorted(train_by_clim.keys())
     n_batch = int(batch_scenarios) if batch_scenarios is not None else max(int(n_workers), 2 * len(clim_keys))
     n_batch = max(1, min(n_batch, len(train_scens)))
-    rng = random.Random(seed)
+    py_rng = random.Random(seed)
 
-    val_detail_rows: list[dict[str, Any]] = []
-    snap_probe_rows: list[dict[str, Any]] = []
+    # Build alternating complementary halves so every 2 iterations cover 100% of all 20 train scenarios
+    half_queue: list[list[Path]] = []
 
-    # Select 2 representative unseen scenarios (cold Fairbanks + shoulder Denver) for frozen snapshot X-ray
-    probe_scens = [s for s in val_scens if s.name.startswith("fairbanks")][:1] + [s for s in val_scens if s.name.startswith("denver")][:1]
+    def _next_stratified_batch() -> list[Path]:
+        nonlocal half_queue
+        if len(train_scens) == 20 and n_batch == 10 and len(clim_keys) == 5:
+            if not half_queue:
+                h_a, h_b = [], []
+                for c in clim_keys:
+                    pool = list(train_by_clim[c])
+                    py_rng.shuffle(pool)
+                    h_a.extend(pool[:2])
+                    h_b.extend(pool[2:4])
+                half_queue.extend([h_a, h_b])
+            return half_queue.pop(0)
+        chosen: list[Path] = []
+        if n_batch >= len(clim_keys):
+            per_c = max(1, n_batch // len(clim_keys))
+            for c in clim_keys:
+                pool = train_by_clim[c]
+                chosen.extend(py_rng.sample(pool, k=min(per_c, len(pool))))
+            rem = [s for s in train_scens if s not in chosen]
+            extra = min(n_batch - len(chosen), len(rem))
+            if extra > 0:
+                chosen.extend(py_rng.sample(rem, k=extra))
+        else:
+            chosen = py_rng.sample(train_scens, k=min(n_batch, len(train_scens)))
+        return chosen
+
+    probe_scens = [s for s in val_scens if s.name.startswith("fairbanks")][:1] + [
+        s for s in val_scens if s.name.startswith("denver")
+    ][:1]
     if not probe_scens:
         probe_scens = val_scens[:2]
 
-    def _sample_climate_balanced(k_target: int) -> list[Path]:
-        chosen: list[Path] = []
-        if k_target >= len(clim_keys):
-            per_c = max(1, k_target // len(clim_keys))
-            for c in clim_keys:
-                pool = train_by_clim[c]
-                chosen.extend(rng.sample(pool, k=min(per_c, len(pool))))
-            rem = [s for s in train_scens if s not in chosen]
-            extra = min(k_target - len(chosen), len(rem))
-            if extra > 0:
-                chosen.extend(rng.sample(rem, k=extra))
-        else:
-            chosen = rng.sample(train_scens, k=min(k_target, len(train_scens)))
-        return chosen
+    val_detail_rows: list[dict[str, Any]] = []
+    val_opt_rows: list[dict[str, Any]] = []
+    snap_probe_rows: list[dict[str, Any]] = []
 
     def _run_snapshot_probe(tag: str, w_cand: dict[str, Any]):
-        if n_steps < 400 or not probe_scens:
+        if n_steps < 300 or not probe_scens:
             return
         t_sp = time.time()
-        p_roll = min(1152, int(n_steps))
-        p_hor = 36
-        p_tasks = [(str(s), str(repo_dir), str(data_root), w_cand, p_roll, p_hor, macro_steps, base_key) for s in probe_scens]
+        p_roll = min(620, int(n_steps))
+        p_tasks = [(str(s), str(repo_dir), str(data_root), w_cand, p_roll, 54, MACRO_STEPS, base_key) for s in probe_scens]
         with ProcessPoolExecutor(max_workers=min(len(p_tasks), n_workers), mp_context=ctx) as ex:
             out_lists = list(ex.map(_eval_val_snapshots_worker, p_tasks))
-        _log(f"  [Snapshot X-Ray @ {tag}] ({time.time()-t_sp:.1f}s):")
+        _log(f"  [SMDP Snapshot X-Ray @ {tag}] ({time.time()-t_sp:.1f}s):")
         for rlist in out_lists:
             for row in rlist:
                 row["tag"] = tag
                 snap_probe_rows.append(row)
                 _log(
-                    f"    {row['scenario']:28s} | {row['position']:16s} | "
-                    f"act=(pre={row['p0_precond']:+.2f}, tank={row['p1_tank']:+.2f}, rel={row['ahu_relax']:+.2f}) "
+                    f"    {row['scenario']:28s} | {row['position']:16s} ({row['horizon_m']:3d}m) | "
+                    f"pre={row['precond_h']:+.3f}h tank={row['tank_bias_K']:+.2f}K rel={row['ahu_relax']:.3f} "
                     f"| d_r={row['delta_r']:+.4f} d_cmf={row['delta_cmf']:+.4f}"
                 )
         if snap_probe_rows:
@@ -1399,17 +2126,18 @@ def train_hierarchical_ppo(
                 writer.writeheader()
                 writer.writerows(snap_probe_rows)
 
-    def _run_val_gate(tag: str, w_cand: dict[str, Any], run_snapshot_xray: bool = False):
+    def _run_val_gate(tag: str, w_cand: dict[str, Any], run_snapshot_xray: bool = False) -> float:
         nonlocal best_val, best_weights
         t_v = time.time()
         with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
             val_tasks = [
-                (str(s), str(repo_dir), str(data_root), w_cand, None, None, n_steps, macro_steps, True, 0, base_key)
+                (str(s), str(repo_dir), str(data_root), w_cand, None, int(n_steps), True, 0, base_key)
                 for s in val_scens
             ]
-            val_res = list(ex.map(_rollout_worker, val_tasks))
+            val_res = list(ex.map(_smdp_rollout_worker, val_tasks))
+
         val_mean = float(np.mean([r["total_r"] for r in val_res]))
-        diffs = [r["total_r"] - b["total_r"] for r, b in zip(val_res, base_res)]
+        diffs = [r["total_r"] - base_val_map[r["scenario"]]["total_r"] for r in val_res]
         gain_vs_base = val_mean - base_val
         worst_d = float(min(diffs)) if diffs else 0.0
         wins = sum(1 for d in diffs if d > 1e-5)
@@ -1419,52 +2147,99 @@ def train_hierarchical_ppo(
             f"| gain_vs_{base_cls.name}={gain_vs_base:+.4f} | W/L={wins}/{losses} | worst={worst_d:+.4f} ({time.time()-t_v:.1f}s)"
         )
 
-        # Zero-overhead Weak-Spot Phase & Action Diagnostic across all 10 unseen scenarios
         ph_agg: dict[str, dict[str, float]] = {}
-        for r, b in zip(val_res, base_res):
-            d_s = float(r["total_r"] - b["total_r"])
+        total_passive_dr = 0.0
+        total_passive_dcmf = 0.0
+        for r in val_res:
+            b_ref = base_val_map[r["scenario"]]
+            d_s = float(r["total_r"] - b_ref["total_r"])
+            evs_tel, p_dr, p_dcmf = compute_telescoping_smdp_returns(
+                r["events"], r["step_r"], r["step_cmf"], b_ref["step_r"], b_ref["step_cmf"], gamma_opt=gamma_opt
+            )
+            total_passive_dr += p_dr
+            total_passive_dcmf += p_dcmf
+
+            pre_list, tnk_list, rel_list = [], [], []
+            for ev in evs_tel:
+                ph_h, tk_k, rl_u = _phys_action_summary(ev["opt_type"], ev["act"])
+                if ev["opt_type"] == "o1" and ev["mask"][0] > 0.5:
+                    pre_list.append(ph_h)
+                elif ev["opt_type"] in ("o2", "o3"):
+                    if ev["mask"][0] > 0.5:
+                        tnk_list.append(tk_k)
+                    if ev["mask"][1] > 0.5:
+                        rel_list.append(rl_u)
+
+                pt = ev["phase_tag"]
+                acc = ph_agg.setdefault(pt, {"n": 0.0, "dr": 0.0, "dcmf": 0.0, "pre": 0.0, "n_pre": 0.0, "tnk": 0.0, "n_tnk": 0.0, "rel": 0.0, "n_rel": 0.0})
+                acc["n"] += 1.0
+                acc["dr"] += float(ev["dr"])
+                acc["dcmf"] += float(ev["dcmf"])
+                if ev["opt_type"] == "o1" and ev["mask"][0] > 0.5:
+                    acc["pre"] += ph_h
+                    acc["n_pre"] += 1.0
+                elif ev["opt_type"] in ("o2", "o3"):
+                    if ev["mask"][0] > 0.5:
+                        acc["tnk"] += tk_k
+                        acc["n_tnk"] += 1.0
+                    if ev["mask"][1] > 0.5:
+                        acc["rel"] += rl_u
+                        acc["n_rel"] += 1.0
+
+                val_opt_rows.append({
+                    "tag": tag,
+                    "scenario": r["scenario"],
+                    "phase_tag": pt,
+                    "day_idx": ev["day_idx"],
+                    "t_start": ev["t_start"],
+                    "acct_end": ev["acct_end"],
+                    "precond_h": round(ph_h, 4),
+                    "tank_K": round(tk_k, 3),
+                    "relax_u": round(rl_u, 4),
+                    "dr": round(float(ev["dr"]), 5),
+                    "dcmf": round(float(ev["dcmf"]), 5),
+                })
+
+            m_pre = float(np.mean(pre_list)) if pre_list else 0.0
+            m_tnk = float(np.mean(tnk_list)) if tnk_list else 0.0
+            m_rel = float(np.mean(rel_list)) if rel_list else 0.0
             val_detail_rows.append({
                 "tag": tag,
                 "scenario": r["scenario"],
-                "base_r": round(float(b["total_r"]), 5),
+                "base_r": round(float(b_ref["total_r"]), 5),
                 "rl_r": round(float(r["total_r"]), 5),
                 "delta_r": round(d_s, 5),
-                "mean_p0": round(float(np.mean(r["plant_actions"][:, 0])), 4),
-                "mean_p1": round(float(np.mean(r["plant_actions"][:, 1])), 4),
-                "mean_ahu": round(float(np.mean(r["ahu_actions"])), 4),
+                "mean_precond_h": round(m_pre, 4),
+                "mean_tank_K": round(m_tnk, 3),
+                "mean_relax_u": round(m_rel, 4),
             })
-            _log(f"      {r['scenario']:28s}: d_r={d_s:+.4f} | p0={np.mean(r['plant_actions'][:,0]):+.3f} p1={np.mean(r['plant_actions'][:,1]):+.3f} ahu={np.mean(r['ahu_actions']):+.3f}")
-
-            for m_i, ph_tag in enumerate(r.get("macro_phases", [])):
-                acc = ph_agg.setdefault(ph_tag, {"n": 0.0, "dr": 0.0, "dcmf": 0.0, "p0": 0.0, "p1": 0.0, "ahu": 0.0, "act": 0.0})
-                acc["n"] += 1.0
-                acc["dr"] += float(r["rewards"][m_i] - b["rewards"][m_i])
-                acc["dcmf"] += float(r["macro_cmf"][m_i] - b["macro_cmf"][m_i])
-                mp_m = r["plant_masks"][m_i]
-                ma_m = r["ahu_masks"][m_i]
-                if mp_m[0] > 0.5:
-                    acc["p0"] += float(r["plant_actions"][m_i, 0])
-                    acc["act"] += 1.0
-                if mp_m[1] > 0.5:
-                    acc["p1"] += float(r["plant_actions"][m_i, 1])
-                if float(ma_m.sum()) > 0.5:
-                    acc["ahu"] += float(np.mean(r["ahu_actions"][m_i]))
+            _log(
+                f"      {r['scenario']:28s}: d_r={d_s:+.4f} | pre={m_pre:+.3f}h tank={m_tnk:+.2f}K rel={m_rel:.3f}"
+            )
 
         if ph_agg:
-            _log("    [Phase Diagnostics vs Crown v4 across 10 unseen scenarios]")
+            _log("    [SMDP Telescoping Option Diagnostics across 10 unseen scenarios]")
             for ph_k in sorted(ph_agg):
                 d = ph_agg[ph_k]
-                n_s = max(d["n"], 1.0)
+                m_pre = d["pre"] / max(d["n_pre"], 1.0)
+                m_tnk = d["tnk"] / max(d["n_tnk"], 1.0)
+                m_rel = d["rel"] / max(d["n_rel"], 1.0)
                 _log(
-                    f"      {ph_k:16s} ({int(d['n']):4d}m): d_r={d['dr']:+.4f} d_cmf={d['dcmf']:+.4f} "
-                    f"| sum_p0={d['p0']:+.2f} mean_p1={d['p1']/n_s:+.3f} mean_ahu={d['ahu']/n_s:+.3f}"
+                    f"      {ph_k:16s} ({int(d['n']):3d} opts): sum_dr={d['dr']:+.4f} sum_dcmf={d['dcmf']:+.4f} "
+                    f"| pre={m_pre:+.3f}h tank={m_tnk:+.2f}K rel={m_rel:.3f}"
                 )
+            _log(f"      {'P0_PASSIVE':16s} (  -     ): sum_dr={total_passive_dr:+.4f} sum_dcmf={total_passive_dcmf:+.4f}")
 
         if val_detail_rows:
             with val_csv_path.open("w", newline="", encoding="utf-8") as fh:
                 writer = csv.DictWriter(fh, fieldnames=list(val_detail_rows[0].keys()))
                 writer.writeheader()
                 writer.writerows(val_detail_rows)
+        if val_opt_rows:
+            with opt_csv_path.open("w", newline="", encoding="utf-8") as fh:
+                writer = csv.DictWriter(fh, fieldnames=list(val_opt_rows[0].keys()))
+                writer.writeheader()
+                writer.writerows(val_opt_rows)
 
         is_best = (val_mean > best_val + 1e-6) and (worst_d >= -0.08)
         if is_best:
@@ -1477,178 +2252,219 @@ def train_hierarchical_ppo(
             _run_snapshot_probe(tag, w_cand)
         return val_mean
 
-    # --- Optional STAGE 1: Snapshot Counterfactual Oracle Warm-Start (Strictly on Train Buildings + Rollback Guard) ---
-    if warmup_from_snapshots and n_steps >= 200:
-        zero_state = copy.deepcopy(model.state_dict())
-        t_w = time.time()
-        warm_scens = _sample_climate_balanced(n_batch)
-        w_roll = min(int(warm_rollout_steps), max(int(train_steps), 300))
-        w_hor = min(int(warm_horizon), max(12, w_roll // 4))
-        _log(f"[Stage 1] Collecting Counterfactual Snapshot Oracles on {len(warm_scens)} train scenarios (roll={w_roll}, hor={w_hor})...")
-        w_tasks = [(str(s), str(repo_dir), str(data_root), w_roll, w_hor, macro_steps, base_key) for s in warm_scens]
-        warm_samples: list[dict[str, Any]] = []
-        with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
-            futs = {ex.submit(_snapshot_warmstart_worker, wt): wt[0] for wt in w_tasks}
-            for fut in as_completed(futs):
-                warm_samples.extend(fut.result())
-        pos_cnt = sum(1 for s in warm_samples if s["gain"] > 1e-4)
-        w_loss = _fit_warmstart_actor(model, warm_samples, device, epochs=120)
-        _log(f"[Stage 1] Distilled {len(warm_samples)} snapshots ({pos_cnt} positive-Oracle wins, mse={w_loss:.5f}) in {time.time()-t_w:.1f}s")
-        if pos_cnt > 0:
-            v_warm = _run_val_gate("Stage-1 WarmStart", model.export_numpy(), run_snapshot_xray=False)
-            if v_warm <= base_val + 1e-6:
-                model.load_state_dict(zero_state)
-                _log("  >>> [Stage-1 Rollback] Warm-start did not beat Base on unseen buildings -> reset cleanly to Zero-Init!")
-        else:
-            model.load_state_dict(zero_state)
-
-    # --- STAGE 2: Cross-Climate Batch-Accumulated Active-Masked PPO ---
-    opt = torch.optim.Adam(model.parameters(), lr=lr, eps=1e-5)
+    # Separate Adam optimizer per independent SMDP Option (`o1`, `o2`, `o3`)
+    opts = {
+        k: torch.optim.Adam(model.heads[k].parameters(), lr=lr, eps=1e-5)
+        for k in ("o1", "o2", "o3")
+    }
+    sigma0_map = {
+        "o1": np.array([0.32], dtype=np.float32),
+        "o2": np.array([0.32, 1.15], dtype=np.float32),
+        "o3": np.array([0.32, 1.15], dtype=np.float32),
+    }
+    replay_batches: list[list[dict[str, Any]]] = []
+    val_every = 4 if n_iters >= 8 else max(1, n_iters // 2)
 
     for it in range(1, n_iters + 1):
         t_it = time.time()
-        batch_scens = _sample_climate_balanced(n_batch)
-        w_np = model.export_numpy()
-        lsp_np = model.log_std_plant.detach().cpu().numpy()
-        lsa_np = float(model.log_std_ahu.detach().cpu().item())
+        frac = float(it - 1) / max(float(n_iters - 1), 1.0)
+        sig_sym = 0.32 * (1.0 - frac) + 0.16 * frac
+        sig_rel = 1.15 * (1.0 - frac) + 0.55 * frac
+        cur_std_map = {
+            "o1": np.array([sig_sym], dtype=np.float32),
+            "o2": np.array([sig_sym, sig_rel], dtype=np.float32),
+            "o3": np.array([sig_sym, sig_rel], dtype=np.float32),
+        }
+
+        batch_scens = _next_stratified_batch()
+        w_roll = model.export_numpy(zero_init_identity=False)
         tasks = [
-            (str(s), str(repo_dir), str(data_root), w_np, lsp_np, lsa_np, train_steps, macro_steps, False, seed + it * 100 + i, base_key)
+            (str(s), str(repo_dir), str(data_root), w_roll, cur_std_map, int(train_steps), False, seed + it * 100 + i, base_key)
             for i, s in enumerate(batch_scens)
         ]
-
         with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
-            trajs = list(ex.map(_rollout_worker, tasks))
+            trajs = list(ex.map(_smdp_rollout_worker, tasks))
 
-        model.eval()
-        traj_tensors = []
-        values_list = []
-        with torch.no_grad():
-            for tr in trajs:
-                zx = torch.tensor(tr["zone_states"], dtype=torch.float32, device=device)
-                ax = torch.tensor(tr["ahu_states"], dtype=torch.float32, device=device)
-                px = torch.tensor(tr["plant_states"], dtype=torch.float32, device=device)
-                pa = torch.tensor(tr["plant_actions"], dtype=torch.float32, device=device)
-                aa = torch.tensor(tr["ahu_actions"], dtype=torch.float32, device=device)
-                mp = torch.tensor(tr["plant_masks"], dtype=torch.float32, device=device)
-                ma = torch.tensor(tr["ahu_masks"], dtype=torch.float32, device=device)
+        iter_events: list[dict[str, Any]] = []
+        trn_dr_list: list[float] = []
+        for tr in trajs:
+            b_ref = base_trn_map[tr["scenario"]]
+            trn_dr_list.append(float(tr["total_r"] - b_ref["total_r"]))
+            evs_tel, _, _ = compute_telescoping_smdp_returns(
+                tr["events"], tr["step_r"], tr["step_cmf"], b_ref["step_r"], b_ref["step_cmf"], gamma_opt=gamma_opt
+            )
+            iter_events.extend(evs_tel)
 
-                dist_p, dist_a, vals = model.forward_trajectory(zx, ax, px, tr["groups"])
-                old_lp = (dist_p.log_prob(pa) * mp).sum(dim=-1) + (dist_a.log_prob(aa) * ma).sum(dim=-1)
-                act_dims = mp.sum(dim=-1) + ma.sum(dim=-1)
-                values_list.append(vals.cpu().numpy())
-                traj_tensors.append({
-                    "zx": zx, "ax": ax, "px": px, "pa": pa, "aa": aa, "mp": mp, "ma": ma,
-                    "act_dims": act_dims, "groups": tr["groups"], "old_lp": old_lp,
-                })
+        replay_batches.append(iter_events)
+        if len(replay_batches) > max(1, int(replay_window)):
+            replay_batches.pop(0)
+        pool_events = [ev for sub in replay_batches for ev in sub]
 
-        norm_advs, rets = compute_climate_normalized_gae(
-            trajs, values_list, gamma=gamma, gae_lambda=gae_lambda
-        )
-        for tt, adv_np, ret_np in zip(traj_tensors, norm_advs, rets):
-            tt["adv"] = torch.tensor(adv_np, dtype=torch.float32, device=device)
-            tt["ret"] = torch.tensor(ret_np, dtype=torch.float32, device=device)
+        # Per-Option, Per-Factor Clipped GePPO + Exact Reference KL Anchor + Ridge Penalty
+        kl_report: dict[str, float] = {"o1": 0.0, "o2": 0.0, "o3": 0.0}
+        cnt_report: dict[str, int] = {"o1": 0, "o2": 0, "o3": 0}
 
-        # Cross-climate batch gradient accumulation: average gradient across ALL scenarios before each optimizer step
-        model.train()
-        n_traj = max(len(traj_tensors), 1)
-        approx_kl_per_dim = 0.0
-        for _ in range(ppo_epochs):
-            opt.zero_grad()
-            for tt in traj_tensors:
-                dist_p, dist_a, val = model.forward_trajectory(tt["zx"], tt["ax"], tt["px"], tt["groups"])
-                v_loss = 0.5 * ((val - tt["ret"]) ** 2).mean()
-                act_mask = tt["act_dims"] > 0.5
-                if bool(torch.any(act_mask)):
-                    mp_s = tt["mp"][act_mask]
-                    ma_s = tt["ma"][act_mask]
-                    ad_s = tt["act_dims"][act_mask]
-                    lp = (
-                        (dist_p.log_prob(tt["pa"])[act_mask] * mp_s).sum(dim=-1)
-                        + (dist_a.log_prob(tt["aa"])[act_mask] * ma_s).sum(dim=-1)
-                    )
-                    ratio = torch.exp(torch.clamp(lp - tt["old_lp"][act_mask], -5.0, 5.0))
-                    adv_b = tt["adv"][act_mask]
-                    surr1 = ratio * adv_b
-                    surr2 = torch.clamp(ratio, 1.0 - clip_eps, 1.0 + clip_eps) * adv_b
-                    p_loss = -torch.min(surr1, surr2).mean()
-                    ent = (
-                        (
-                            (dist_p.entropy()[act_mask] * mp_s).sum(dim=-1)
-                            + (dist_a.entropy()[act_mask] * ma_s).sum(dim=-1)
-                        ) / torch.clamp(ad_s, min=1.0)
-                    ).mean()
-                    loss = (p_loss + 0.5 * v_loss - 0.002 * ent) / float(n_traj)
-                else:
-                    loss = (0.5 * v_loss) / float(n_traj)
-                loss.backward()
+        for opt_k in ("o1", "o2", "o3"):
+            evs_k = [ev for ev in pool_events if ev["opt_type"] == opt_k]
+            cnt_report[opt_k] = len(evs_k)
+            if not evs_k:
+                continue
 
-            nn.utils.clip_grad_norm_(model.parameters(), 0.5)
-            opt.step()
+            x_t = torch.tensor(np.stack([ev["x"] for ev in evs_k]), dtype=torch.float32, device=device)
+            u_t = torch.tensor(np.stack([ev["u"] for ev in evs_k]), dtype=torch.float32, device=device)
+            m_t = torch.tensor(np.stack([ev["mask"] for ev in evs_k]), dtype=torch.float32, device=device)
+            b_mu_t = torch.tensor(np.stack([ev["behav_mu"] for ev in evs_k]), dtype=torch.float32, device=device)
+            b_std_t = torch.tensor(np.stack([ev["behav_std"] for ev in evs_k]), dtype=torch.float32, device=device)
+            dg_t = torch.tensor([ev["dG"] for ev in evs_k], dtype=torch.float32, device=device)
 
+            cur_std_t = torch.tensor(cur_std_map[opt_k], dtype=torch.float32, device=device)
+            sig0_t = torch.tensor(sigma0_map[opt_k], dtype=torch.float32, device=device)
+            n_ch = u_t.shape[1]
+
+            model.eval()
             with torch.no_grad():
-                kl_vals = []
-                for tt in traj_tensors:
-                    act_mask = tt["act_dims"] > 0.5
-                    if not bool(torch.any(act_mask)):
-                        continue
-                    dp, da, _ = model.forward_trajectory(tt["zx"], tt["ax"], tt["px"], tt["groups"])
-                    new_lp = (dp.log_prob(tt["pa"]) * tt["mp"]).sum(dim=-1) + (da.log_prob(tt["aa"]) * tt["ma"]).sum(dim=-1)
-                    log_r = torch.clamp(new_lp[act_mask] - tt["old_lp"][act_mask], -5.0, 5.0)
-                    kl_step = (torch.exp(log_r) - 1.0) - log_r
-                    kl_vals.append(float((kl_step / torch.clamp(tt["act_dims"][act_mask], min=1.0)).mean().item()))
-                approx_kl_per_dim = float(np.mean(kl_vals)) if kl_vals else 0.0
-            if approx_kl_per_dim > 0.020:
-                break
+                old_mu_t, _ = model.forward_latent(opt_k, x_t)
+                behav_lp_t = -0.5 * ((u_t - b_mu_t) / b_std_t) ** 2 - torch.log(b_std_t)
+                old_lp_t = -0.5 * ((u_t - old_mu_t) / cur_std_t) ** 2 - torch.log(cur_std_t)
+                rho_ref_t = torch.clamp(torch.exp(torch.clamp(old_lp_t - behav_lp_t, -4.0, 4.0)), 0.5, 2.0)
 
-        act_frac = float(np.mean([
-            ((tr["plant_masks"].sum(axis=-1) + tr["ahu_masks"].sum(axis=-1)) > 0.5).mean()
-            for tr in trajs
-        ]))
+            model.train()
+            opt_adam = opts[opt_k]
+            kl_k = 0.0
+            for _ in range(ppo_epochs):
+                opt_adam.zero_grad()
+                mu_lat, mu_res = model.forward_latent(opt_k, x_t)
+                loss_k = model.heads[opt_k].ridge_penalty()
+                any_active = False
+
+                for j in range(n_ch):
+                    act_idx = m_t[:, j] > 0.5
+                    n_act = int(act_idx.sum().item())
+                    if n_act < 2:
+                        loss_k = loss_k + 0.01 * (mu_res[:, j] ** 2).mean()
+                        continue
+                    any_active = True
+                    dg_j = dg_t[act_idx]
+                    std_dg = torch.clamp(dg_j.std(unbiased=False), min=0.005)
+                    adv_j = (dg_j - dg_j.mean()) / std_dg
+
+                    lp_j = -0.5 * ((u_t[act_idx, j] - mu_lat[act_idx, j]) / cur_std_t[j]) ** 2 - torch.log(cur_std_t[j])
+                    ratio_j = torch.exp(torch.clamp(lp_j - behav_lp_t[act_idx, j], -4.0, 4.0))
+                    r_ref_j = rho_ref_t[act_idx, j]
+                    surr1 = ratio_j * adv_j
+                    surr2 = torch.clamp(ratio_j, r_ref_j * (1.0 - clip_eps), r_ref_j * (1.0 + clip_eps)) * adv_j
+                    p_loss_j = -torch.min(surr1, surr2).mean()
+                    kl_anc_j = float(beta_anchor) * (0.5 * (mu_res[act_idx, j] ** 2) / (sig0_t[j] ** 2)).mean()
+                    loss_k = loss_k + p_loss_j + kl_anc_j
+
+                loss_k.backward()
+                nn.utils.clip_grad_norm_(model.heads[opt_k].parameters(), 0.5)
+                opt_adam.step()
+
+                if not any_active:
+                    break
+
+                with torch.no_grad():
+                    new_mu_t, _ = model.forward_latent(opt_k, x_t)
+                    new_lp_t = -0.5 * ((u_t - new_mu_t) / cur_std_t) ** 2 - torch.log(cur_std_t)
+                    kl_ch = []
+                    for j in range(n_ch):
+                        act_idx = m_t[:, j] > 0.5
+                        if int(act_idx.sum().item()) >= 2:
+                            lr_d = torch.clamp(new_lp_t[act_idx, j] - old_lp_t[act_idx, j], -4.0, 4.0)
+                            kl_ch.append(float(((torch.exp(lr_d) - 1.0) - lr_d).mean().item()))
+                    kl_k = float(np.mean(kl_ch)) if kl_ch else 0.0
+                if kl_k > 0.020:
+                    break
+            kl_report[opt_k] = kl_k
+
         _log(
-            f"[Iter {it:02d}/{n_iters}] train_mean={np.mean([t['total_r'] for t in trajs]):.4f} "
-            f"| kl/d={approx_kl_per_dim:.4f} | active_steps={act_frac*100:.1f}% "
-            f"| std_p={np.exp(model.log_std_plant.detach().cpu().numpy()).round(3)} "
-            f"std_a={math.exp(float(model.log_std_ahu.detach().cpu().item())):.3f} | {time.time()-t_it:.1f}s"
+            f"[Iter {it:02d}/{n_iters}] trn_d_r_vs_base={np.mean(trn_dr_list):+.4f} "
+            f"| buf_opts=(o1={cnt_report['o1']}, o2={cnt_report['o2']}, o3={cnt_report['o3']}) "
+            f"| kl=({kl_report['o1']:.4f},{kl_report['o2']:.4f},{kl_report['o3']:.4f}) "
+            f"| sig=({sig_sym:.2f},{sig_rel:.2f}) | {time.time()-t_it:.1f}s"
         )
 
-        if (it % 3 == 0) or (it == n_iters):
-            run_xray = (it == 6) or (it == n_iters)
-            _run_val_gate(f"Iter {it:02d}", model.export_numpy(), run_snapshot_xray=run_xray)
+        if (it % val_every == 0) or (it == n_iters):
+            run_xray = (it == val_every) or (it == n_iters)
+            _run_val_gate(f"Iter {it:02d}", model.export_numpy(zero_init_identity=False), run_snapshot_xray=run_xray)
 
-    # Run final snapshot X-ray on best saved policy if it wasn't just X-rayed
     if best_val > base_val + 1e-6:
         _run_snapshot_probe("BEST_SAVED", best_weights)
 
     return best_val, base_val
 
 
+def train_hierarchical_ppo(
+    repo_dir: Path,
+    data_root: Path | None = None,
+    n_iters: int = 12,
+    n_workers: int = 8,
+    batch_scenarios: int | None = None,
+    n_steps: int = 2016,
+    train_steps: int | None = None,
+    macro_steps: int = MACRO_STEPS,
+    lr: float = 2.5e-3,
+    gamma: float = 0.985,
+    gae_lambda: float = 0.95,
+    clip_eps: float = 0.2,
+    ppo_epochs: int = 8,
+    split_mode: str = "building_fold",
+    fold_id: int = 1,
+    seed: int = 42,
+    out_weights: Path | None = None,
+    base_policy: str = "crown_v4",
+    warmup_from_snapshots: bool = False,
+    warm_rollout_steps: int = 1152,
+    warm_horizon: int = 36,
+    framework: str = "smdp_options",
+):
+    """Unified RL Trainer Entrypoint — defaults to theoretically grounded `smdp_options` (`smdp_options_v4`)."""
+    del macro_steps, gamma, gae_lambda, warmup_from_snapshots, warm_rollout_steps, warm_horizon, framework
+    lr_eff = float(lr) if float(lr) >= 5e-4 else 2.5e-3
+    return train_smdp_options(
+        repo_dir=repo_dir,
+        data_root=data_root,
+        n_iters=n_iters,
+        n_workers=n_workers,
+        batch_scenarios=batch_scenarios,
+        n_steps=n_steps,
+        train_steps=train_steps,
+        lr=lr_eff,
+        clip_eps=clip_eps,
+        ppo_epochs=ppo_epochs,
+        split_mode=split_mode,
+        fold_id=fold_id,
+        seed=seed,
+        out_weights=out_weights,
+        base_policy=base_policy,
+    )
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--iters", type=int, default=15)
+    ap.add_argument("--iters", type=int, default=12)
     ap.add_argument("--workers", type=int, default=8)
-    ap.add_argument("--batch-scenarios", type=int, default=None)
+    ap.add_argument("--batch-scenarios", type=int, default=10)
     ap.add_argument("--steps", type=int, default=2016)
     ap.add_argument("--train-steps", type=int, default=1152)
-    ap.add_argument("--hold", type=int, default=MACRO_STEPS)
-    ap.add_argument("--lr", type=float, default=1.5e-4)
+    ap.add_argument("--lr", type=float, default=2.5e-3)
     ap.add_argument("--split", choices=["building_fold", "scenario"], default="building_fold")
     ap.add_argument("--fold", type=int, default=1)
     ap.add_argument("--base-policy", choices=["crown_v4", "apex_v3"], default="crown_v4")
-    ap.add_argument("--warmup", action="store_true")
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
-    train_hierarchical_ppo(
+    train_smdp_options(
         repo_dir=Path(__file__).resolve().parent,
         n_iters=args.iters,
         n_workers=args.workers,
         batch_scenarios=args.batch_scenarios,
         n_steps=args.steps,
         train_steps=args.train_steps,
-        macro_steps=args.hold,
         lr=args.lr,
         split_mode=args.split,
         fold_id=args.fold,
         seed=args.seed,
         base_policy=args.base_policy,
-        warmup_from_snapshots=args.warmup,
     )
+
