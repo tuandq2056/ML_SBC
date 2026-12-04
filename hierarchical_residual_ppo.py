@@ -598,28 +598,30 @@ def _snapshot_warmstart_worker(args):
             state_d = None
 
         hr = float(pol._hour(obs_arr))
+        rem_open = (pol.start_hour - hr) % 24.0
+        rem_close = (pol.end_hour - hr) % 24.0
         is_wkday = pol._is_confirmed_weekday(obs_arr) if hasattr(pol, "_is_confirmed_weekday") else True
         mode = bool(obs_arr[pol.comfort_now_index] > 0.5) if pol.comfort_now_index is not None else False
         soon = bool(obs_arr[pol.comfort_soon_index] > 0.5) if pol.comfort_soon_index is not None else False
 
         if st <= rollout_steps - horizon - 1 and is_wkday:
             pos_key = None
-            if "P1_PREDAWN" not in captured and abs(hr - 3.5) < 0.04:
+            if "P1_PREDAWN" not in captured and abs(rem_open - 2.5) < 0.04:
                 pos_key = "P1_PREDAWN"
             elif (
                 "P2_PREDAWN" not in captured
                 and "P1_PREDAWN" in captured
                 and (st - captured["P1_PREDAWN"]["step"] >= 240)
-                and abs(hr - 3.5) < 0.04
+                and abs(rem_open - 2.5) < 0.04
             ):
                 pos_key = "P2_PREDAWN"
-            elif "P3_SOON" not in captured and st >= 144 and soon and (not mode) and abs(hr - 5.0) < 0.04:
+            elif "P3_SOON" not in captured and st >= 144 and soon and (not mode) and abs(rem_open - 1.0) < 0.04:
                 pos_key = "P3_SOON"
             elif "P4_MORN" not in captured and st >= 144 and mode and abs(hr - 10.5) < 0.04:
                 pos_key = "P4_MORN"
             elif "P5_PEAK" not in captured and st >= 144 and mode and abs(hr - 14.0) < 0.04:
                 pos_key = "P5_PEAK"
-            elif "P6_EOD" not in captured and st >= 144 and mode and abs(hr - 18.25) < 0.04:
+            elif "P6_EOD" not in captured and st >= 144 and mode and abs(rem_close - 0.75) < 0.04:
                 pos_key = "P6_EOD"
 
             if pos_key is not None:
@@ -784,14 +786,41 @@ def _rollout_worker(args):
     plant_masks = np.zeros((n_macro, PLANT_ACT_DIM), dtype=np.float32)
     ahu_masks = np.zeros((n_macro, n_ahus), dtype=np.float32)
     rewards = np.zeros(n_macro, dtype=np.float32)
+    macro_cmf = np.zeros(n_macro, dtype=np.float32)
+    macro_phases: list[str] = []
     groups_list = [np.asarray(g, dtype=np.int64) for g in pol.groups]
     prev_oat = None
+
+    def _macro_phase_tag(obs_v: np.ndarray) -> str:
+        hr_v = _safe_float(pol._hour(obs_v), (pol.start_hour + pol.step_count / 12.0) % 24.0)
+        rem_open_v = (pol.start_hour - hr_v) % 24.0
+        rem_close_v = (pol.end_hour - hr_v) % 24.0
+        mode_v = bool(pol.comfort_now_index is not None and obs_v[pol.comfort_now_index] > 0.5)
+        soon_v = bool(pol.comfort_soon_index is not None and obs_v[pol.comfort_soon_index] > 0.5)
+        wk_v = bool(pol._is_confirmed_weekday(obs_v)) if hasattr(pol, "_is_confirmed_weekday") else True
+        if mode_v:
+            if getattr(pol, "_cur_step_empty_relaxed", False):
+                return "P8_EMPTY"
+            if 0.0 < rem_close_v <= 0.75:
+                return "P6_EOD_18_19"
+            if hr_v < 12.0:
+                return "P4_MORN_06_12"
+            return "P5_PEAK_12_18"
+        if soon_v:
+            return "P3_SOON_05_06"
+        if wk_v and (1.0 < rem_open_v <= 4.5):
+            nh_arr = getattr(pol, "_n_heat", None)
+            y_min_h = max(1, int(pol.parameters.get("y_min_heat", 8))) if hasattr(pol, "parameters") else 8
+            ready = bool(nh_arr is not None and len(nh_arr) > 0 and np.any(nh_arr >= y_min_h))
+            return "P2_PREDAWN_LRN" if ready else "P1_PREDAWN_DAY1"
+        return "P0_NIGHT_WKND"
 
     total_r = 0.0
     for m in range(n_macro):
         obs_arr = np.asarray(obs, dtype=float).reshape(-1)
         st, prev_oat = extract_entity_macro_state(pol, obs_arr, prev_oat, macro_steps=macro_steps)
         mp, ma = compute_active_masks(pol, obs_arr)
+        macro_phases.append(_macro_phase_tag(obs_arr))
         zone_states[m] = st["zone_x"]
         ahu_states[m] = st["ahu_x"]
         plant_states[m] = st["plant_x"]
@@ -817,12 +846,19 @@ def _rollout_worker(args):
         _apply_policy_macro_action(pol, pa, aa, str(base_key))
 
         r_macro = 0.0
+        cmf_macro = 0.0
         for _ in range(macro_steps):
             obs_arr = np.asarray(obs, dtype=float).reshape(-1)
             act = pol.get_action(obs_arr)
             obs, r, _, _, _ = env.step(act)
             r_macro += float(r)
+            try:
+                rr = env.reward_function.compute_reward(env.building.reward_info)
+                cmf_macro += float(rr.normalized_productivity_regret)
+            except Exception:
+                pass
         rewards[m] = r_macro
+        macro_cmf[m] = cmf_macro
         total_r += r_macro
 
     del env, pol
@@ -840,8 +876,142 @@ def _rollout_worker(args):
         "plant_masks": plant_masks,
         "ahu_masks": ahu_masks,
         "rewards": rewards,
+        "macro_cmf": macro_cmf,
+        "macro_phases": macro_phases,
         "total_r": total_r,
     }
+
+
+def _eval_val_snapshots_worker(args):
+    """Capture weak-spot snapshots on one scenario once, then evaluate Base vs RL Actor decisions side-by-side."""
+    scen_dir_str, repo_str, data_root_str, weights_np, rollout_steps, horizon, macro_steps, base_key = args
+    for p in (data_root_str, repo_str):
+        if p and p not in sys.path:
+            sys.path.insert(0, p)
+    os.chdir(data_root_str)
+    import gin
+    gin.clear_config()
+    from smart_buildings.evaluate import create_building_meta_data, load_hybrid_environment
+    try:
+        from smart_buildings.smart_control.simulator.stochastic_convection_simulator import _seed_kernel_rng
+    except Exception:
+        def _seed_kernel_rng(_s):
+            return None
+
+    sc_path = Path(scen_dir_str)
+    scen_label = f"{sc_path.parts[-2]}/{sc_path.parts[-1]}"
+    env = load_hybrid_environment(sc_path / "config.gin")
+    env.metrics_path = None
+    env._occupancy_normalization_constant = 125.0
+    obs, _ = env.reset()
+    bldg_meta = create_building_meta_data(env, sc_path)
+    aspec = env.action_spec()
+    base_cls = BASE_POLICY_MAP.get(str(base_key), NextGenCrownV4Policy or NextGenApexV3CleanBasePolicy)
+    pol = base_cls(bldg_meta, aspec)
+    actor = EntityFactoredNumpyActor(weights_np) if weights_np is not None else None
+
+    captured: dict[str, dict[str, Any]] = {}
+    prev_oat = None
+    for st in range(rollout_steps):
+        obs_arr = np.asarray(obs, dtype=float).reshape(-1)
+        if st % macro_steps == 0:
+            state_d, prev_oat = extract_entity_macro_state(pol, obs_arr, prev_oat, macro_steps=macro_steps)
+        else:
+            state_d = None
+        hr = float(pol._hour(obs_arr))
+        rem_open = (pol.start_hour - hr) % 24.0
+        rem_close = (pol.end_hour - hr) % 24.0
+        is_wkday = pol._is_confirmed_weekday(obs_arr) if hasattr(pol, "_is_confirmed_weekday") else True
+        mode = bool(obs_arr[pol.comfort_now_index] > 0.5) if pol.comfort_now_index is not None else False
+        soon = bool(obs_arr[pol.comfort_soon_index] > 0.5) if pol.comfort_soon_index is not None else False
+
+        if st <= rollout_steps - horizon - 1 and is_wkday:
+            pos_key = None
+            if "P1_PREDAWN_DAY1" not in captured and abs(rem_open - 2.5) < 0.04:
+                pos_key = "P1_PREDAWN_DAY1"
+            elif (
+                "P2_PREDAWN_LRN" not in captured
+                and "P1_PREDAWN_DAY1" in captured
+                and (st - captured["P1_PREDAWN_DAY1"]["step"] >= 240)
+                and abs(rem_open - 2.5) < 0.04
+            ):
+                pos_key = "P2_PREDAWN_LRN"
+            elif "P3_SOON_0500" not in captured and st >= 144 and soon and (not mode) and abs(rem_open - 1.0) < 0.04:
+                pos_key = "P3_SOON_0500"
+            elif "P4_MORN_1030" not in captured and st >= 144 and mode and abs(hr - 10.5) < 0.04:
+                pos_key = "P4_MORN_1030"
+            elif "P5_PEAK_1400" not in captured and st >= 144 and mode and abs(hr - 14.0) < 0.04:
+                pos_key = "P5_PEAK_1400"
+            elif "P6_EOD_1815" not in captured and st >= 144 and mode and abs(rem_close - 0.75) < 0.04:
+                pos_key = "P6_EOD_1815"
+
+            if pos_key is not None:
+                if state_d is None:
+                    state_d, prev_oat = extract_entity_macro_state(pol, obs_arr, prev_oat, macro_steps=macro_steps)
+                captured[pos_key] = {
+                    "step": st,
+                    "hour": round(hr, 2),
+                    "obs": obs_arr.copy(),
+                    "pol": copy.deepcopy(pol),
+                    "env": _clone_env_fast(env),
+                    "py_rng": random.getstate(),
+                    "np_rng": np.random.get_state(),
+                }
+        act = pol.get_action(obs_arr)
+        obs, _, _, _, _ = env.step(act)
+
+    rows = []
+    for pos_key, snap in sorted(captured.items()):
+        b_seed = 88000 + snap["step"]
+        res_pair = {}
+        first_act = (0.0, 0.0, 0.0)
+        for tag, use_rl in (("base", False), ("rl", True)):
+            random.setstate(snap["py_rng"])
+            np.random.set_state(snap["np_rng"])
+            _seed_kernel_rng(b_seed)
+            env_b = _clone_env_fast(snap["env"])
+            pol_b = copy.deepcopy(snap["pol"])
+            obs_b = snap["obs"].copy()
+            prev_oat_b = None
+            tot_r = tot_cmf = 0.0
+            for k in range(horizon):
+                if k % macro_steps == 0:
+                    if use_rl and actor is not None:
+                        st_b, prev_oat_b = extract_entity_macro_state(pol_b, obs_b, prev_oat_b, macro_steps=macro_steps)
+                        mp, ma = compute_active_masks(pol_b, obs_b)
+                        pa, aa = actor.act(st_b)
+                        pa_eff, aa_eff = pa * mp, aa * ma
+                        _apply_policy_macro_action(pol_b, pa_eff, aa_eff, str(base_key))
+                        if k == 0:
+                            first_act = (float(pa_eff[0]), float(pa_eff[1]), float(np.mean(aa_eff)))
+                    else:
+                        n_ahus = max(pol_b.num_ahus, 1)
+                        _apply_policy_macro_action(pol_b, np.zeros(2, np.float32), np.zeros(n_ahus, np.float32), str(base_key))
+                act_b = pol_b.get_action(obs_b)
+                obs_b, r_b, _, _, _ = env_b.step(act_b)
+                obs_b = np.asarray(obs_b, dtype=float).reshape(-1)
+                rr = env_b.reward_function.compute_reward(env_b.building.reward_info)
+                tot_r += float(r_b)
+                tot_cmf += float(rr.normalized_productivity_regret)
+            res_pair[tag] = (tot_r, tot_cmf)
+            del env_b, pol_b
+        snap["env"] = None
+        gc.collect()
+        rows.append({
+            "scenario": scen_label,
+            "position": pos_key,
+            "hour": snap["hour"],
+            "p0_precond": round(first_act[0], 4),
+            "p1_tank": round(first_act[1], 4),
+            "ahu_relax": round(first_act[2], 4),
+            "base_3h_r": round(res_pair["base"][0], 5),
+            "rl_3h_r": round(res_pair["rl"][0], 5),
+            "delta_r": round(res_pair["rl"][0] - res_pair["base"][0], 5),
+            "delta_cmf": round(res_pair["rl"][1] - res_pair["base"][1], 5),
+        })
+    del env, pol, captured
+    gc.collect()
+    return rows
 
 
 def _build_entity_actor_critic_cls():
@@ -886,8 +1056,8 @@ def _build_entity_actor_critic_cls():
             nn.init.orthogonal_(self.v_head.weight, gain=1.0)
             nn.init.zeros_(self.v_head.bias)
 
-            self.log_std_plant = nn.Parameter(torch.full((PLANT_ACT_DIM,), -1.9))
-            self.log_std_ahu = nn.Parameter(torch.tensor(-1.9))
+            self.log_std_plant = nn.Parameter(torch.full((PLANT_ACT_DIM,), -1.6))
+            self.log_std_ahu = nn.Parameter(torch.tensor(-1.6))
 
         @staticmethod
         def _pool_zones_to_ahus(hz: torch.Tensor, groups: list[list[int]], n_ahus: int) -> torch.Tensor:
@@ -1094,35 +1264,34 @@ def _fit_warmstart_actor(model, warm_samples: list[dict[str, Any]], device, epoc
 def train_hierarchical_ppo(
     repo_dir: Path,
     data_root: Path | None = None,
-    n_iters: int = 12,
+    n_iters: int = 15,
     n_workers: int = 8,
     batch_scenarios: int | None = None,
     n_steps: int = 2016,
     train_steps: int | None = None,
     macro_steps: int = MACRO_STEPS,
-    lr: float = 2.5e-4,
+    lr: float = 1.5e-4,
     gamma: float = 0.985,
     gae_lambda: float = 0.95,
     clip_eps: float = 0.2,
-    ppo_epochs: int = 4,
+    ppo_epochs: int = 5,
     split_mode: str = "building_fold",
     fold_id: int = 1,
     seed: int = 42,
     out_weights: Path | None = None,
     base_policy: str = "crown_v4",
-    warmup_from_snapshots: bool = True,
+    warmup_from_snapshots: bool = False,
     warm_rollout_steps: int = 1152,
     warm_horizon: int = 36,
 ):
-    """2-Stage Active-Masked Hierarchical RL Trainer (Snapshot Oracle Warm-Start -> Masked PPO)."""
+    """Active-Masked Hierarchical RL Trainer with Integrated Weak-Spot Phase & Snapshot Diagnostics."""
+    import csv
     import torch
     import torch.nn as nn
 
     if data_root is None:
         data_root = repo_dir
     if train_steps is None:
-        # Default compact 4-day (1152-step) rollout when n_steps >= 1152 for 1.75x faster PPO updates;
-        # honors smaller n_steps directly for fast unit/smoke tests.
         train_steps = min(int(n_steps), 1152)
 
     torch.manual_seed(seed)
@@ -1135,18 +1304,29 @@ def train_hierarchical_ppo(
     base_key = str(base_policy)
     base_cls = BASE_POLICY_MAP.get(base_key, NextGenCrownV4Policy or NextGenApexV3CleanBasePolicy)
 
-    print(
-        f"2-Stage Active-Masked Entity RL (Base={base_cls.name}) | device={device} | split={split_mode}(f{fold_id}) "
-        f"| train={len(train_scens)} scens ({train_steps}s) | val={len(val_scens)} scens ({n_steps}s) | hold={macro_steps} ({macro_steps*5}m)",
-        flush=True,
+    if out_weights is None:
+        out_weights = repo_dir / "hierarchical_ppo_weights.json"
+    out_dir = out_weights.parent
+    out_dir.mkdir(parents=True, exist_ok=True)
+    log_path = out_dir / "rl_train_log.txt"
+    val_csv_path = out_dir / "rl_val_details.csv"
+    snap_csv_path = out_dir / "rl_snapshot_decisions.csv"
+    log_path.write_text("", encoding="utf-8")
+
+    def _log(msg: str):
+        print(msg, flush=True)
+        with log_path.open("a", encoding="utf-8") as fh:
+            fh.write(msg + "\n")
+
+    _log(
+        f"Active-Masked Entity RL v3 (Base={base_cls.name}) | device={device} | split={split_mode}(f{fold_id}) "
+        f"| train={len(train_scens)} scens ({train_steps}s) | val={len(val_scens)} scens ({n_steps}s) | hold={macro_steps} ({macro_steps*5}m)"
     )
 
     model = EntityFactoredActorCritic(macro_steps=macro_steps).to(device)
     mp_method = "fork" if os.name != "nt" else "spawn"
     ctx = multiprocessing.get_context(mp_method)
     best_weights = model.export_numpy()
-    if out_weights is None:
-        out_weights = repo_dir / "hierarchical_ppo_weights.json"
     out_weights.write_text(json.dumps(best_weights, separators=(",", ":")), encoding="utf-8")
 
     # --- Iteration 0: Deterministic OOF Baseline on Unseen Validation Buildings ---
@@ -1159,9 +1339,9 @@ def train_hierarchical_ppo(
         base_res = list(ex.map(_rollout_worker, base_tasks))
     base_val = float(np.mean([r["total_r"] for r in base_res]))
     best_val = base_val
-    print(f"[Iter 00 | BASE {base_cls.name}] val_mean_{n_steps} = {base_val:.4f} ({time.time()-t0:.1f}s)", flush=True)
+    _log(f"[Iter 00 | BASE {base_cls.name}] val_mean_{n_steps} = {base_val:.4f} ({time.time()-t0:.1f}s)")
     for r in base_res:
-        print(f"    {r['scenario']:30s}: {r['total_r']:8.4f}", flush=True)
+        _log(f"    {r['scenario']:30s}: {r['total_r']:8.4f}")
 
     train_by_clim: dict[str, list[Path]] = {}
     for s in train_scens:
@@ -1170,6 +1350,14 @@ def train_hierarchical_ppo(
     n_batch = int(batch_scenarios) if batch_scenarios is not None else max(int(n_workers), 2 * len(clim_keys))
     n_batch = max(1, min(n_batch, len(train_scens)))
     rng = random.Random(seed)
+
+    val_detail_rows: list[dict[str, Any]] = []
+    snap_probe_rows: list[dict[str, Any]] = []
+
+    # Select 2 representative unseen scenarios (cold Fairbanks + shoulder Denver) for frozen snapshot X-ray
+    probe_scens = [s for s in val_scens if s.name.startswith("fairbanks")][:1] + [s for s in val_scens if s.name.startswith("denver")][:1]
+    if not probe_scens:
+        probe_scens = val_scens[:2]
 
     def _sample_climate_balanced(k_target: int) -> list[Path]:
         chosen: list[Path] = []
@@ -1186,7 +1374,32 @@ def train_hierarchical_ppo(
             chosen = rng.sample(train_scens, k=min(k_target, len(train_scens)))
         return chosen
 
-    def _run_val_gate(tag: str, w_cand: dict[str, Any]):
+    def _run_snapshot_probe(tag: str, w_cand: dict[str, Any]):
+        if n_steps < 400 or not probe_scens:
+            return
+        t_sp = time.time()
+        p_roll = min(1152, int(n_steps))
+        p_hor = 36
+        p_tasks = [(str(s), str(repo_dir), str(data_root), w_cand, p_roll, p_hor, macro_steps, base_key) for s in probe_scens]
+        with ProcessPoolExecutor(max_workers=min(len(p_tasks), n_workers), mp_context=ctx) as ex:
+            out_lists = list(ex.map(_eval_val_snapshots_worker, p_tasks))
+        _log(f"  [Snapshot X-Ray @ {tag}] ({time.time()-t_sp:.1f}s):")
+        for rlist in out_lists:
+            for row in rlist:
+                row["tag"] = tag
+                snap_probe_rows.append(row)
+                _log(
+                    f"    {row['scenario']:28s} | {row['position']:16s} | "
+                    f"act=(pre={row['p0_precond']:+.2f}, tank={row['p1_tank']:+.2f}, rel={row['ahu_relax']:+.2f}) "
+                    f"| d_r={row['delta_r']:+.4f} d_cmf={row['delta_cmf']:+.4f}"
+                )
+        if snap_probe_rows:
+            with snap_csv_path.open("w", newline="", encoding="utf-8") as fh:
+                writer = csv.DictWriter(fh, fieldnames=list(snap_probe_rows[0].keys()))
+                writer.writeheader()
+                writer.writerows(snap_probe_rows)
+
+    def _run_val_gate(tag: str, w_cand: dict[str, Any], run_snapshot_xray: bool = False):
         nonlocal best_val, best_weights
         t_v = time.time()
         with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
@@ -1201,25 +1414,77 @@ def train_hierarchical_ppo(
         worst_d = float(min(diffs)) if diffs else 0.0
         wins = sum(1 for d in diffs if d > 1e-5)
         losses = sum(1 for d in diffs if d < -1e-5)
-        print(
+        _log(
             f"  >>> [{tag}] VAL OOF ({len(val_scens)} unseen scens): {val_mean:.4f} "
-            f"| gain_vs_{base_cls.name}={gain_vs_base:+.4f} | W/L={wins}/{losses} | worst={worst_d:+.4f} ({time.time()-t_v:.1f}s)",
-            flush=True,
+            f"| gain_vs_{base_cls.name}={gain_vs_base:+.4f} | W/L={wins}/{losses} | worst={worst_d:+.4f} ({time.time()-t_v:.1f}s)"
         )
-        if val_mean > best_val + 1e-6 and worst_d >= -0.08:
+
+        # Zero-overhead Weak-Spot Phase & Action Diagnostic across all 10 unseen scenarios
+        ph_agg: dict[str, dict[str, float]] = {}
+        for r, b in zip(val_res, base_res):
+            d_s = float(r["total_r"] - b["total_r"])
+            val_detail_rows.append({
+                "tag": tag,
+                "scenario": r["scenario"],
+                "base_r": round(float(b["total_r"]), 5),
+                "rl_r": round(float(r["total_r"]), 5),
+                "delta_r": round(d_s, 5),
+                "mean_p0": round(float(np.mean(r["plant_actions"][:, 0])), 4),
+                "mean_p1": round(float(np.mean(r["plant_actions"][:, 1])), 4),
+                "mean_ahu": round(float(np.mean(r["ahu_actions"])), 4),
+            })
+            _log(f"      {r['scenario']:28s}: d_r={d_s:+.4f} | p0={np.mean(r['plant_actions'][:,0]):+.3f} p1={np.mean(r['plant_actions'][:,1]):+.3f} ahu={np.mean(r['ahu_actions']):+.3f}")
+
+            for m_i, ph_tag in enumerate(r.get("macro_phases", [])):
+                acc = ph_agg.setdefault(ph_tag, {"n": 0.0, "dr": 0.0, "dcmf": 0.0, "p0": 0.0, "p1": 0.0, "ahu": 0.0, "act": 0.0})
+                acc["n"] += 1.0
+                acc["dr"] += float(r["rewards"][m_i] - b["rewards"][m_i])
+                acc["dcmf"] += float(r["macro_cmf"][m_i] - b["macro_cmf"][m_i])
+                mp_m = r["plant_masks"][m_i]
+                ma_m = r["ahu_masks"][m_i]
+                if mp_m[0] > 0.5:
+                    acc["p0"] += float(r["plant_actions"][m_i, 0])
+                    acc["act"] += 1.0
+                if mp_m[1] > 0.5:
+                    acc["p1"] += float(r["plant_actions"][m_i, 1])
+                if float(ma_m.sum()) > 0.5:
+                    acc["ahu"] += float(np.mean(r["ahu_actions"][m_i]))
+
+        if ph_agg:
+            _log("    [Phase Diagnostics vs Crown v4 across 10 unseen scenarios]")
+            for ph_k in sorted(ph_agg):
+                d = ph_agg[ph_k]
+                n_s = max(d["n"], 1.0)
+                _log(
+                    f"      {ph_k:16s} ({int(d['n']):4d}m): d_r={d['dr']:+.4f} d_cmf={d['dcmf']:+.4f} "
+                    f"| sum_p0={d['p0']:+.2f} mean_p1={d['p1']/n_s:+.3f} mean_ahu={d['ahu']/n_s:+.3f}"
+                )
+
+        if val_detail_rows:
+            with val_csv_path.open("w", newline="", encoding="utf-8") as fh:
+                writer = csv.DictWriter(fh, fieldnames=list(val_detail_rows[0].keys()))
+                writer.writeheader()
+                writer.writerows(val_detail_rows)
+
+        is_best = (val_mean > best_val + 1e-6) and (worst_d >= -0.08)
+        if is_best:
             best_val = val_mean
             best_weights = w_cand
             out_weights.write_text(json.dumps(best_weights, separators=(",", ":")), encoding="utf-8")
-            print(f"  >>> NEW BEST saved to {out_weights} ({out_weights.stat().st_size:,} bytes)", flush=True)
+            _log(f"  >>> NEW BEST saved to {out_weights} ({out_weights.stat().st_size:,} bytes)")
+
+        if run_snapshot_xray:
+            _run_snapshot_probe(tag, w_cand)
         return val_mean
 
-    # --- STAGE 1: Snapshot Counterfactual Oracle Warm-Start (Strictly on Train Buildings) ---
+    # --- Optional STAGE 1: Snapshot Counterfactual Oracle Warm-Start (Strictly on Train Buildings + Rollback Guard) ---
     if warmup_from_snapshots and n_steps >= 200:
+        zero_state = copy.deepcopy(model.state_dict())
         t_w = time.time()
         warm_scens = _sample_climate_balanced(n_batch)
         w_roll = min(int(warm_rollout_steps), max(int(train_steps), 300))
         w_hor = min(int(warm_horizon), max(12, w_roll // 4))
-        print(f"[Stage 1] Collecting Counterfactual Snapshot Oracles on {len(warm_scens)} train scenarios (roll={w_roll}, hor={w_hor})...", flush=True)
+        _log(f"[Stage 1] Collecting Counterfactual Snapshot Oracles on {len(warm_scens)} train scenarios (roll={w_roll}, hor={w_hor})...")
         w_tasks = [(str(s), str(repo_dir), str(data_root), w_roll, w_hor, macro_steps, base_key) for s in warm_scens]
         warm_samples: list[dict[str, Any]] = []
         with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
@@ -1227,15 +1492,17 @@ def train_hierarchical_ppo(
             for fut in as_completed(futs):
                 warm_samples.extend(fut.result())
         pos_cnt = sum(1 for s in warm_samples if s["gain"] > 1e-4)
-        w_loss = _fit_warmstart_actor(model, warm_samples, device, epochs=220)
-        print(
-            f"[Stage 1] Distilled {len(warm_samples)} snapshots ({pos_cnt} positive-Oracle wins, mse={w_loss:.5f}) in {time.time()-t_w:.1f}s",
-            flush=True,
-        )
+        w_loss = _fit_warmstart_actor(model, warm_samples, device, epochs=120)
+        _log(f"[Stage 1] Distilled {len(warm_samples)} snapshots ({pos_cnt} positive-Oracle wins, mse={w_loss:.5f}) in {time.time()-t_w:.1f}s")
         if pos_cnt > 0:
-            _run_val_gate("Stage-1 WarmStart", model.export_numpy())
+            v_warm = _run_val_gate("Stage-1 WarmStart", model.export_numpy(), run_snapshot_xray=False)
+            if v_warm <= base_val + 1e-6:
+                model.load_state_dict(zero_state)
+                _log("  >>> [Stage-1 Rollback] Warm-start did not beat Base on unseen buildings -> reset cleanly to Zero-Init!")
+        else:
+            model.load_state_dict(zero_state)
 
-    # --- STAGE 2: Active-Masked On-Policy PPO Fine-Tuning ---
+    # --- STAGE 2: Cross-Climate Batch-Accumulated Active-Masked PPO ---
     opt = torch.optim.Adam(model.parameters(), lr=lr, eps=1e-5)
 
     for it in range(1, n_iters + 1):
@@ -1281,51 +1548,42 @@ def train_hierarchical_ppo(
             tt["adv"] = torch.tensor(adv_np, dtype=torch.float32, device=device)
             tt["ret"] = torch.tensor(ret_np, dtype=torch.float32, device=device)
 
+        # Cross-climate batch gradient accumulation: average gradient across ALL scenarios before each optimizer step
         model.train()
-        mb_steps = 128
+        n_traj = max(len(traj_tensors), 1)
         approx_kl_per_dim = 0.0
         for _ in range(ppo_epochs):
-            order = list(range(len(traj_tensors)))
-            rng.shuffle(order)
-            for idx_tr in order:
-                tt = traj_tensors[idx_tr]
-                n_m = tt["px"].shape[0]
-                perm = torch.randperm(n_m, device=device)
-                for start in range(0, n_m, mb_steps):
-                    sl = perm[start:start + mb_steps]
-                    dist_p, dist_a, val = model.forward_trajectory(
-                        tt["zx"][sl], tt["ax"][sl], tt["px"][sl], tt["groups"]
+            opt.zero_grad()
+            for tt in traj_tensors:
+                dist_p, dist_a, val = model.forward_trajectory(tt["zx"], tt["ax"], tt["px"], tt["groups"])
+                v_loss = 0.5 * ((val - tt["ret"]) ** 2).mean()
+                act_mask = tt["act_dims"] > 0.5
+                if bool(torch.any(act_mask)):
+                    mp_s = tt["mp"][act_mask]
+                    ma_s = tt["ma"][act_mask]
+                    ad_s = tt["act_dims"][act_mask]
+                    lp = (
+                        (dist_p.log_prob(tt["pa"])[act_mask] * mp_s).sum(dim=-1)
+                        + (dist_a.log_prob(tt["aa"])[act_mask] * ma_s).sum(dim=-1)
                     )
-                    v_loss = 0.5 * ((val - tt["ret"][sl]) ** 2).mean()
+                    ratio = torch.exp(torch.clamp(lp - tt["old_lp"][act_mask], -5.0, 5.0))
+                    adv_b = tt["adv"][act_mask]
+                    surr1 = ratio * adv_b
+                    surr2 = torch.clamp(ratio, 1.0 - clip_eps, 1.0 + clip_eps) * adv_b
+                    p_loss = -torch.min(surr1, surr2).mean()
+                    ent = (
+                        (
+                            (dist_p.entropy()[act_mask] * mp_s).sum(dim=-1)
+                            + (dist_a.entropy()[act_mask] * ma_s).sum(dim=-1)
+                        ) / torch.clamp(ad_s, min=1.0)
+                    ).mean()
+                    loss = (p_loss + 0.5 * v_loss - 0.002 * ent) / float(n_traj)
+                else:
+                    loss = (0.5 * v_loss) / float(n_traj)
+                loss.backward()
 
-                    act_mask = tt["act_dims"][sl] > 0.5
-                    if bool(torch.any(act_mask)):
-                        mp_s = tt["mp"][sl][act_mask]
-                        ma_s = tt["ma"][sl][act_mask]
-                        ad_s = tt["act_dims"][sl][act_mask]
-                        lp = (
-                            (dist_p.log_prob(tt["pa"][sl])[act_mask] * mp_s).sum(dim=-1)
-                            + (dist_a.log_prob(tt["aa"][sl])[act_mask] * ma_s).sum(dim=-1)
-                        )
-                        ratio = torch.exp(torch.clamp(lp - tt["old_lp"][sl][act_mask], -5.0, 5.0))
-                        adv_b = tt["adv"][sl][act_mask]
-                        surr1 = ratio * adv_b
-                        surr2 = torch.clamp(ratio, 1.0 - clip_eps, 1.0 + clip_eps) * adv_b
-                        p_loss = -torch.min(surr1, surr2).mean()
-                        ent = (
-                            (
-                                (dist_p.entropy()[act_mask] * mp_s).sum(dim=-1)
-                                + (dist_a.entropy()[act_mask] * ma_s).sum(dim=-1)
-                            ) / torch.clamp(ad_s, min=1.0)
-                        ).mean()
-                        loss = p_loss + 0.5 * v_loss - 0.003 * ent
-                    else:
-                        loss = 0.5 * v_loss
-
-                    opt.zero_grad()
-                    loss.backward()
-                    nn.utils.clip_grad_norm_(model.parameters(), 0.5)
-                    opt.step()
+            nn.utils.clip_grad_norm_(model.parameters(), 0.5)
+            opt.step()
 
             with torch.no_grad():
                 kl_vals = []
@@ -1339,40 +1597,44 @@ def train_hierarchical_ppo(
                     kl_step = (torch.exp(log_r) - 1.0) - log_r
                     kl_vals.append(float((kl_step / torch.clamp(tt["act_dims"][act_mask], min=1.0)).mean().item()))
                 approx_kl_per_dim = float(np.mean(kl_vals)) if kl_vals else 0.0
-            if approx_kl_per_dim > 0.025:
+            if approx_kl_per_dim > 0.020:
                 break
 
         act_frac = float(np.mean([
             ((tr["plant_masks"].sum(axis=-1) + tr["ahu_masks"].sum(axis=-1)) > 0.5).mean()
             for tr in trajs
         ]))
-        print(
+        _log(
             f"[Iter {it:02d}/{n_iters}] train_mean={np.mean([t['total_r'] for t in trajs]):.4f} "
             f"| kl/d={approx_kl_per_dim:.4f} | active_steps={act_frac*100:.1f}% "
             f"| std_p={np.exp(model.log_std_plant.detach().cpu().numpy()).round(3)} "
-            f"std_a={math.exp(float(model.log_std_ahu.detach().cpu().item())):.3f} | {time.time()-t_it:.1f}s",
-            flush=True,
+            f"std_a={math.exp(float(model.log_std_ahu.detach().cpu().item())):.3f} | {time.time()-t_it:.1f}s"
         )
 
         if (it % 3 == 0) or (it == n_iters):
-            _run_val_gate(f"Iter {it:02d}", model.export_numpy())
+            run_xray = (it == 6) or (it == n_iters)
+            _run_val_gate(f"Iter {it:02d}", model.export_numpy(), run_snapshot_xray=run_xray)
+
+    # Run final snapshot X-ray on best saved policy if it wasn't just X-rayed
+    if best_val > base_val + 1e-6:
+        _run_snapshot_probe("BEST_SAVED", best_weights)
 
     return best_val, base_val
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--iters", type=int, default=12)
+    ap.add_argument("--iters", type=int, default=15)
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--batch-scenarios", type=int, default=None)
     ap.add_argument("--steps", type=int, default=2016)
     ap.add_argument("--train-steps", type=int, default=1152)
     ap.add_argument("--hold", type=int, default=MACRO_STEPS)
-    ap.add_argument("--lr", type=float, default=2.5e-4)
+    ap.add_argument("--lr", type=float, default=1.5e-4)
     ap.add_argument("--split", choices=["building_fold", "scenario"], default="building_fold")
     ap.add_argument("--fold", type=int, default=1)
     ap.add_argument("--base-policy", choices=["crown_v4", "apex_v3"], default="crown_v4")
-    ap.add_argument("--no-warmup", action="store_true")
+    ap.add_argument("--warmup", action="store_true")
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
     train_hierarchical_ppo(
@@ -1388,5 +1650,5 @@ if __name__ == "__main__":
         fold_id=args.fold,
         seed=args.seed,
         base_policy=args.base_policy,
-        warmup_from_snapshots=not args.no_warmup,
+        warmup_from_snapshots=args.warmup,
     )

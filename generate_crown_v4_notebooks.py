@@ -180,16 +180,19 @@ def build_train_ppo_notebook() -> dict:
     srcs = {m: _read_mod(m) for m in EMBED_MODULES}
 
     md_source = (
-        "# Train 2-Stage Active-Masked Entity-Factored RL on NextGen Crown v4 Base (Kaggle GPU/CPU)\n\n"
+        "# Train Active-Masked Entity-Factored RL on NextGen Crown v4 Base (Kaggle GPU/CPU)\n\n"
         "- **Base Foundation:** `NextGenCrownV4Policy` (`0.00971` Public LB; Zero-Init Identity `0.000000` parity).\n"
         "- **3 Positive-Oracle Supervisory Axes + Active Masking (`entity_factored_v3`):**\n"
         "  1. `rl_precond_delta_h` (`02:30–05:30` weekday pre-dawn, conditioned on `CtrlY` `_n_heat` convergence: `+0.5h` Day-1 vs `-0.35h` Learned).\n"
         "  2. `rl_tank_bias_k` (active heating / high pump differential pressure `_last_pump_dp` vs EOD discharge).\n"
         "  3. `rl_ahu_relax_k` (shielded internal-margin `[0, +0.026K]` & EOD coast `[0, +0.035K]` strictly inside `comfort_band`).\n"
-        "- **2-Stage Fast Learning:**\n"
-        "  - **Stage 1 (~5 min):** Leak-free Snapshot Counterfactual Oracle Warm-Start on training buildings.\n"
-        "  - **Stage 2 (~45–60 min):** Active-Masked On-Policy Clipped PPO (`train_steps=1152`, `val_steps=2016` on 2 unseen holdout buildings).\n"
-        "- **Output:** `/kaggle/working/hierarchical_ppo_weights.json` (`< 100 KB` pure-NumPy, `0 torch` at inference) ready to attach to `submit_nextgen_crown_v4_inference_only.ipynb`.\n"
+        "- **Clean Zero-Init + Cross-Climate Batch PPO:**\n"
+        "  - `warmup_from_snapshots=False` (avoids train-building overfitting) with automatic Zero-Init rollback safety.\n"
+        "  - Cross-Climate Batch Gradient Accumulation (averages gradients across all 10 trajectories / 5 climates per step).\n"
+        "- **Integrated Weak-Spot Diagnostics (Zero Extra Simulation Overhead for Phases + Frozen Val Snapshot X-Ray):**\n"
+        "  - Per-phase breakdown (`P1_PREDAWN`, `P2_PREDAWN_LEARNED`, `P3_OCC_STARTUP`, `P4_OCC_MID`, `P5_PUMP_HIGH`, `P6_EOD`) and per-scenario `Δr` at every Val Gate.\n"
+        "  - Frozen Snapshot X-Ray (`Iter 06`, `Iter 15`, `BEST_SAVED`) showing exact Base vs RL Actor action deltas and 3h counterfactual outcomes on unseen validation buildings.\n"
+        "- **Outputs in `/kaggle/working/`:** `hierarchical_ppo_weights.json` (`< 100 KB` pure-NumPy, `0 torch` at inference), `rl_train_log.txt`, `rl_val_details.csv`, `rl_snapshot_decisions.csv`.\n"
     )
 
     write_lines = "\n".join(
@@ -241,21 +244,25 @@ def build_train_ppo_notebook() -> dict:
         "best_val, base_val = train_hierarchical_ppo(\n"
         "    repo_dir=CODE_DIR,\n"
         "    data_root=DATA_ROOT,\n"
-        "    n_iters=12,\n"
+        "    n_iters=15,\n"
         "    n_workers=4,\n"
         "    batch_scenarios=10,  # 2 scenarios/climate across all 5 climates\n"
         "    n_steps=2016,\n"
         "    train_steps=1152,    # 4-day rollout covering Day-1 + Learned CtrlY + Weekend\n"
         "    macro_steps=6,       # 30m supervisory hold\n"
-        "    lr=2.5e-4,\n"
+        "    lr=1.5e-4,\n"
+        "    ppo_epochs=5,\n"
         "    split_mode='building_fold',\n"
         "    fold_id=1,\n"
         "    base_policy='crown_v4',\n"
-        "    warmup_from_snapshots=True,\n"
+        "    warmup_from_snapshots=False,\n"
         "    out_weights=OUT_WEIGHTS,\n"
         ")\n"
         "print(f'DONE | base(nextgen_crown_v4)={base_val:.4f} | best_rl={best_val:.4f} | gain={best_val - base_val:+.4f}')\n"
-        "print(f'Saved pure-NumPy weights: {OUT_WEIGHTS} ({OUT_WEIGHTS.stat().st_size:,} bytes)')\n"
+        "for fname in ['hierarchical_ppo_weights.json', 'rl_train_log.txt', 'rl_val_details.csv', 'rl_snapshot_decisions.csv']:\n"
+        "    fp = OUT_DIR / fname\n"
+        "    if fp.exists():\n"
+        "        print(f'Saved artifact: {fp} ({fp.stat().st_size:,} bytes)')\n"
     )
 
     return {
