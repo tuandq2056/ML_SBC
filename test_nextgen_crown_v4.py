@@ -34,7 +34,11 @@ import pytest
 
 from hierarchical_residual_ppo import (
     CrownV4HierarchicalRLPolicy,
+    CrownV5HierarchicalRLPolicy,
+    _apply_policy_macro_action,
+    compute_telescoping_smdp_returns,
     make_zero_init_entity_weights,
+    make_zero_init_smdp_weights,
 )
 from nextgen_apex_hybrid import NextGenApexV3CleanBasePolicy
 from nextgen_crown_v4 import (
@@ -43,6 +47,7 @@ from nextgen_crown_v4 import (
     CrownV4_PlusC5_Gain,
     NextGenCrownV4Policy,
 )
+from nextgen_crown_v5 import NextGenCrownV5Policy
 from smart_buildings import evaluate as ev
 
 ROOT = Path(__file__).resolve().parent
@@ -515,7 +520,7 @@ def test_crown_v4_notebooks_ast_metadata_zero_torch_and_extraction():
     assert "HEARTH_HOST_SMART_BUILDINGS_MAX_STEPS" in cell2_src
     assert "submission.parquet" in cell2_src
 
-    # Execute Cell 1 and verify all 6 modules extract, parse cleanly, and contain ZERO forbidden imports
+    # Execute Cell 1 and verify all 7 modules extract, parse cleanly, and contain ZERO forbidden imports
     ns = {}
     exec(cell1_src, ns)
     mod_dir = ns["MOD_DIR"]
@@ -526,6 +531,7 @@ def test_crown_v4_notebooks_ast_metadata_zero_torch_and_extraction():
         "nextgen_boost_policies.py",
         "nextgen_apex_hybrid.py",
         "nextgen_crown_v4.py",
+        "nextgen_crown_v5.py",
         "hierarchical_residual_ppo.py",
     ):
         fpath = mod_dir / fname
@@ -538,21 +544,21 @@ def test_crown_v4_notebooks_ast_metadata_zero_torch_and_extraction():
             elif isinstance(node, ast.ImportFrom):
                 assert (node.module or "") not in ("wu_weights", "wu_core", "ctrl_x", "ctrl_y")
 
-    # Verify standalone importability from MOD_DIR alone (repo root stripped from sys.path) with 0 torch
+    # Verify standalone importability from MOD_DIR alone (repo root stripped from sys.path) with 0 PyTorch
     repo_root_lower = str(ROOT.resolve()).lower()
     mod_dir_str = str(mod_dir.resolve())
     iso_script = (
         f"import sys, pathlib; "
         f"sys.path = [r'{mod_dir_str}'] + [p for p in sys.path if p and str(pathlib.Path(p).resolve()).lower() != r'{repo_root_lower}']; "
-        "import nextgen_crown_v4, hierarchical_residual_ppo; "
+        "import nextgen_crown_v4, nextgen_crown_v5, hierarchical_residual_ppo; "
         "assert 'torch' not in sys.modules; "
-        f"assert str(pathlib.Path(nextgen_crown_v4.__file__).parent.resolve()).lower() == r'{mod_dir_str.lower()}'; "
-        "print('ISOLATED_OK', nextgen_crown_v4.NextGenCrownV4Policy.name)"
+        f"assert str(pathlib.Path(nextgen_crown_v5.__file__).parent.resolve()).lower() == r'{mod_dir_str.lower()}'; "
+        "print('ISOLATED_OK', nextgen_crown_v5.NextGenCrownV5Policy.name, hierarchical_residual_ppo.CrownV5HierarchicalRLPolicy.name)"
     )
     with tempfile.TemporaryDirectory() as iso_cwd:
         iso_res = subprocess.run([sys.executable, "-c", iso_script], cwd=iso_cwd, capture_output=True, text=True)
         assert iso_res.returncode == 0, f"Isolated notebook import failed:\n{iso_res.stderr}"
-        assert "ISOLATED_OK nextgen_crown_v4" in iso_res.stdout
+        assert "ISOLATED_OK nextgen_crown_v5 crown_v5_hierarchical_ppo" in iso_res.stdout
 
     # 2. Updated GPU PPO training notebook
     trn_nb = json.loads(trn_nb_path.read_text(encoding="utf-8"))
@@ -566,5 +572,118 @@ def test_crown_v4_notebooks_ast_metadata_zero_torch_and_extraction():
     trn_cell2 = "".join(trn_code[1]["source"])
     assert "train_hierarchical_ppo" in trn_cell2
     assert "batch_scenarios=10" in trn_cell2
-    assert "base_policy='crown_v4'" in trn_cell2
+    assert "base_policy='crown_v5'" in trn_cell2
     assert "split_mode='building_fold'" in trn_cell2
+
+    # 3. Unified Snapshot & Ablation verification notebook
+    ver_nb_path = ROOT / "verify_crown_v4_and_rl_snapshots_kaggle.ipynb"
+    assert ver_nb_path.exists()
+    ver_nb = json.loads(ver_nb_path.read_text(encoding="utf-8"))
+    ver_kmeta = ver_nb["metadata"]["kaggle"]
+    assert ver_kmeta["isGpuEnabled"] is False
+    ver_code = [c for c in ver_nb["cells"] if c["cell_type"] == "code"]
+    assert len(ver_code) == 4
+    for c in ver_code:
+        ast.parse("".join(c["source"]))
+    assert "run_smdp_v5_snapshot_audit" in "".join(ver_code[1]["source"])
+    assert "run_part2_snapshot_rl_oracle" in "".join(ver_code[2]["source"])
+    assert "run_part1_leak_and_ablation" in "".join(ver_code[3]["source"])
+    ver_c1 = "".join(ver_code[0]["source"])
+    for fname in (
+        "physics_foundation.py",
+        "nextgen_physics_base.py",
+        "nextgen_boost_policies.py",
+        "nextgen_apex_hybrid.py",
+        "nextgen_crown_v4.py",
+        "nextgen_crown_v5.py",
+        "hierarchical_residual_ppo.py",
+        "crown_v4_verifier.py",
+    ):
+        assert f"'{fname}'" in ver_c1 or f'"{fname}"' in ver_c1, f"Missing {fname} in verify notebook Cell 1!"
+
+
+def test_crown_v5_h1b_final_step_alignment_and_oat_gate(env_and_meta):
+    env, meta = env_and_meta
+    p_v4 = NextGenCrownV4Policy(meta, env.action_space)
+    p_v5 = NextGenCrownV5Policy(meta, env.action_space)
+    obs, _ = env.reset()
+    # Warm up observers for 15 real closed-loop steps so model_error converges naturally (< 0.08)
+    for _ in range(15):
+        a4 = p_v4.get_action(obs)
+        p_v5.get_action(obs)
+        obs, _, _, _, _ = env.step(a4)
+
+    obs_555 = np.asarray(obs, dtype=float).reshape(-1)
+    ang = 2.0 * math.pi * (5.0 + 55.0 / 60.0) / 24.0
+    obs_555[p_v5.field_index["hod_sin_000"]] = math.sin(ang)
+    obs_555[p_v5.field_index["hod_cos_000"]] = math.cos(ang)
+    obs_555[p_v5.comfort_now_index] = 0.0
+    obs_555[p_v5.comfort_soon_index] = 1.0
+    for idx in p_v5.outside_obs:
+        obs_555[idx] = 273.15 + 2.0  # Cold 2 C < 8 C threshold
+    t_near = np.full(p_v5.n_zones, float(p_v5.comfort_band[0]) - 0.15)
+    for p in (p_v4, p_v5):
+        p._cur_oat_c = 2.0
+        p.slow_temperature = t_near.copy()
+
+    lo4, _, _ = p_v4._band(obs_555, t_near)
+    lo5, _, _ = p_v5._band(obs_555, t_near)
+    assert np.all(lo5 >= lo4 - 1e-9) and np.max(lo5 - lo4) > 0.02
+
+    # Warm OAT (>= 8 C): H1b must stay completely inert
+    for idx in p_v5.outside_obs:
+        obs_555[idx] = 273.15 + 12.0
+    for p in (p_v4, p_v5):
+        p._cur_oat_c = 12.0
+    lo4_w, _, _ = p_v4._band(obs_555, t_near)
+    lo5_w, _, _ = p_v5._band(obs_555, t_near)
+    assert np.allclose(lo5_w, lo4_w, atol=1e-12)
+
+
+def test_crown_v5_smdp_zero_init_and_zero_anchor_relax_parity(env_and_meta):
+    env, meta = env_and_meta
+    w_zero_id = make_zero_init_smdp_weights(seed=7)
+    w_zero_anchor = make_zero_init_smdp_weights(seed=7)
+    w_zero_anchor["zero_init_identity"] = False
+    assert w_zero_anchor["zero_anchor_relax"] is True
+
+    p_base = NextGenCrownV5Policy(meta, env.action_space)
+    p_rl_id = CrownV5HierarchicalRLPolicy(meta, env.action_space, weights=w_zero_id)
+    p_rl_anc = CrownV5HierarchicalRLPolicy(meta, env.action_space, weights=w_zero_anchor)
+
+    obs, _ = env.reset()
+    for _ in range(12):
+        a_b = p_base.get_action(obs)
+        a_id = p_rl_id.get_action(obs)
+        a_an = p_rl_anc.get_action(obs)
+        assert np.array_equal(a_b["continuous_action"], a_id["continuous_action"])
+        assert np.array_equal(a_b["continuous_action"], a_an["continuous_action"])
+        assert np.array_equal(a_b["discrete_action"], a_id["discrete_action"])
+        assert np.array_equal(a_b["discrete_action"], a_an["discrete_action"])
+        obs, _, _, _, _ = env.step(a_b)
+
+    # Ensure _apply_policy_macro_action(..., base_key="crown_v5") routes aa to rl_ahu_relax_k (NOT band shift)
+    n_ahus = max(p_base.num_ahus, 1)
+    _apply_policy_macro_action(p_base, np.array([0.5, 0.25], np.float32), np.full(n_ahus, 0.4, np.float32), "crown_v5")
+    assert np.allclose(p_base.rl_ahu_relax_k, 0.4)
+    assert np.allclose(p_base.rl_ahu_band_shift_k, 0.0)
+
+
+def test_smdp_gamma_opt_1_eliminates_inter_option_thermal_debt():
+    step_r = np.zeros(288, dtype=np.float64)
+    step_cmf = np.zeros(288, dtype=np.float64)
+    base_r = np.zeros(288, dtype=np.float64)
+    base_cmf = np.zeros(288, dtype=np.float64)
+    # O1 saves +0.05 in pre-dawn [20..80), then O2_MORN pays -0.07 debt in [90..150)
+    step_r[20:80] = 0.05 / 60.0
+    step_r[90:150] = -0.07 / 60.0
+    events = [
+        {"opt_type": "o1", "phase_tag": "O1_PRECOND_LRN", "t_start": 20, "t_end": 90, "day_idx": 1, "day_end_st": 288},
+        {"opt_type": "o2", "phase_tag": "O2_OCC_MORN", "t_start": 90, "t_end": 160, "day_idx": 1, "day_end_st": 288},
+    ]
+    evs_out, p_dr, _ = compute_telescoping_smdp_returns(events, step_r, step_cmf, base_r, base_cmf)
+    assert abs(p_dr) < 1e-12
+    assert evs_out[0]["dr"] == pytest.approx(+0.05, abs=1e-6)
+    assert evs_out[1]["dr"] == pytest.approx(-0.07, abs=1e-6)
+    # Under default gamma_opt=1.0, O1 dG must internalize O2's -0.07 thermal debt -> -0.02 net!
+    assert evs_out[0]["dG"] == pytest.approx(-0.02, abs=1e-6)

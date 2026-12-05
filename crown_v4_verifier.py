@@ -34,6 +34,33 @@ except Exception:  # pragma: no cover
     _SuperLU = None
 
 from nextgen_crown_v4 import NextGenCrownV4Policy
+try:
+    from nextgen_crown_v5 import (
+        NextGenCrownV5Policy,
+        CrownV5_PlusH2bCoolPrecharge,
+        CrownV5_PlusH4OccGuard,
+    )
+except ImportError:  # pragma: no cover
+    NextGenCrownV5Policy = None
+    CrownV5_PlusH2bCoolPrecharge = None
+    CrownV5_PlusH4OccGuard = None
+
+try:
+    from hierarchical_residual_ppo import (
+        SMDPOptionNumpyActor,
+        SMDPOptionRuntime,
+        compute_smdp_option_mask,
+        _compute_ahu_calm_shield,
+        _apply_policy_macro_action,
+        _decode_dow,
+    )
+except ImportError:  # pragma: no cover
+    SMDPOptionNumpyActor = None
+    SMDPOptionRuntime = None
+    compute_smdp_option_mask = None
+    _compute_ahu_calm_shield = None
+    _apply_policy_macro_action = None
+    _decode_dow = None
 
 SCENARIOS_AUDIT_8 = [
     "building_train_1/atlanta_2",
@@ -216,6 +243,12 @@ VERIFY_CANDIDATES = {
     "v4_fix2b_wknd200_sun262": CrownV4_Fix2b_WeekendS200,
     "v4_fix3_tou_eod": CrownV4_Fix3_TOUAndEOD,
 }
+if NextGenCrownV5Policy is not None:
+    VERIFY_CANDIDATES["nextgen_crown_v5"] = NextGenCrownV5Policy
+if CrownV5_PlusH2bCoolPrecharge is not None:
+    VERIFY_CANDIDATES["crown_v5_h1b_plus_h2b"] = CrownV5_PlusH2bCoolPrecharge
+if CrownV5_PlusH4OccGuard is not None:
+    VERIFY_CANDIDATES["crown_v5_h1b_plus_h4"] = CrownV5_PlusH4OccGuard
 
 
 # ==============================================================================
@@ -493,7 +526,11 @@ RL_COUNTERFACTUAL_ARMS: dict[str, dict[str, Any]] = {
 
 
 def _snapshot_scenario_worker(args):
-    scen_rel, code_dir_str, data_root_str, rollout_steps, horizon = args
+    if len(args) == 6:
+        scen_rel, code_dir_str, data_root_str, rollout_steps, horizon, base_policy = args
+    else:
+        scen_rel, code_dir_str, data_root_str, rollout_steps, horizon = args
+        base_policy = "crown_v5"
     for p in (data_root_str, code_dir_str):
         if p and p not in sys.path:
             sys.path.insert(0, p)
@@ -515,7 +552,10 @@ def _snapshot_scenario_worker(args):
     obs, _ = env.reset()
     bldg_meta = create_building_meta_data(env, sc_path)
     aspec = env.action_spec()
-    pol = NextGenCrownV4Policy(bldg_meta, aspec)
+    if str(base_policy) == "crown_v5" and NextGenCrownV5Policy is not None:
+        pol = NextGenCrownV5Policy(bldg_meta, aspec)
+    else:
+        pol = NextGenCrownV4Policy(bldg_meta, aspec)
 
     captured: dict[str, dict[str, Any]] = {}
     base_trace: list[float] = []
@@ -661,10 +701,11 @@ def run_part2_snapshot_rl_oracle(
     rollout_steps: int = 1152,
     horizon: int = 48,
     n_workers: int = 4,
+    base_policy: str = "crown_v5",
 ):
-    print(f"\n=== PART 2: KEY-SNAPSHOT RL COUNTERFACTUAL ORACLE AUDIT ({len(scenarios)} climates x 6 positions x {len(RL_COUNTERFACTUAL_ARMS)} RL arms, horizon={horizon} steps = {horizon*5//60}h) ===", flush=True)
+    print(f"\n=== PART 2: KEY-SNAPSHOT RL COUNTERFACTUAL ORACLE AUDIT (base={base_policy}, {len(scenarios)} climates x 6 positions x {len(RL_COUNTERFACTUAL_ARMS)} RL arms, horizon={horizon} steps = {horizon*5//60}h) ===", flush=True)
     t0 = time.perf_counter()
-    tasks = [(s, str(code_dir), str(data_root), rollout_steps, horizon) for s in scenarios]
+    tasks = [(s, str(code_dir), str(data_root), rollout_steps, horizon, str(base_policy)) for s in scenarios]
     all_rows = []
     ctx = multiprocessing.get_context("fork" if os.name != "nt" else "spawn")
     with concurrent.futures.ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
@@ -686,7 +727,7 @@ def run_part2_snapshot_rl_oracle(
     best_idx = non_base.groupby(["position", "scenario"])["d_tot"].idxmax()
     df_best = non_base.loc[best_idx].sort_values(["position", "scenario"])
     print("\n" + "=" * 110)
-    print("[BANG 3A] ORACLE TOT NHAT TAI TUNG SNAPSHOT POSITION (RL CO DAT AN TIEN O DAU VA BAO NHIEU?)")
+    print(f"[BANG 3A] ORACLE TOT NHAT TAI TUNG SNAPSHOT POSITION ({base_policy}: RL CO DAT AN TIEN O DAU VA BAO NHIEU?)")
     print("=" * 110)
     print(df_best[["position", "scenario", "hour", "rl_arm", "d_tot", "d_cmf", "d_eng", "d_crb"]].round(5).to_string(index=False))
 
@@ -699,3 +740,319 @@ def run_part2_snapshot_rl_oracle(
     print("=" * 110)
     print(mat.round(5).to_string())
     return df_sn
+
+
+# ==============================================================================
+# 4. UNIFIED CROWN V4 + CROWN V5 (H1b) + SMDP OPTIONS V4 SNAPSHOT AUDIT
+# ==============================================================================
+SMDP_V5_COUNTERFACTUAL_ARMS: dict[str, dict[str, Any]] = {
+    "00_v5_base":        {"windows": "ALL",                                  "kind": "base"},
+    "01_v4_no_h1b":      {"windows": ("O1_PRECOND_DAY1", "O1_PRECOND_LRN", "V5_MORNING_0500"), "kind": "v4_no_h1b"},
+    "o1_pre_-0.35h":     {"windows": ("O1_PRECOND_DAY1", "O1_PRECOND_LRN"),  "kind": "o1", "a0": -1.00},
+    "o1_pre_-0.20h":     {"windows": ("O1_PRECOND_DAY1", "O1_PRECOND_LRN"),  "kind": "o1", "a0": -0.5714},
+    "o1_pre_+0.25h":     {"windows": ("O1_PRECOND_DAY1", "O1_PRECOND_LRN"),  "kind": "o1", "a0": 0.25},
+    "o1_pre_+0.50h":     {"windows": ("O1_PRECOND_DAY1", "O1_PRECOND_LRN"),  "kind": "o1", "a0": 0.50},
+    "o1_pre_+0.85h":     {"windows": ("O1_PRECOND_DAY1", "O1_PRECOND_LRN"),  "kind": "o1", "a0": 0.85},
+    "morn_tank_+6K":     {"windows": ("V5_MORNING_0500",),                   "kind": "morn_tank", "p1": 0.60},
+    "morn_tank_+10K":    {"windows": ("V5_MORNING_0500",),                   "kind": "morn_tank", "p1": 1.00},
+    "o2_tank_-6K":       {"windows": ("O2_OCC_MORN", "O2_OCC_PEAK"),         "kind": "o2", "p1": -1.0, "rel": 0.0},
+    "o2_tank_-3K":       {"windows": ("O2_OCC_MORN", "O2_OCC_PEAK"),         "kind": "o2", "p1": -0.5, "rel": 0.0},
+    "o2_tank_+5K":       {"windows": ("O2_OCC_MORN", "O2_OCC_PEAK"),         "kind": "o2", "p1": 0.50, "rel": 0.0},
+    "o2_tank_+10K":      {"windows": ("O2_OCC_MORN", "O2_OCC_PEAK"),         "kind": "o2", "p1": 1.00, "rel": 0.0},
+    "o2_relax_0.35":     {"windows": ("O2_OCC_MORN", "O2_OCC_PEAK"),         "kind": "o2", "p1": 0.00, "rel": 0.35},
+    "o2_relax_0.70":     {"windows": ("O2_OCC_MORN", "O2_OCC_PEAK"),         "kind": "o2", "p1": 0.00, "rel": 0.70},
+    "o2_relax_1.00":     {"windows": ("O2_OCC_MORN", "O2_OCC_PEAK"),         "kind": "o2", "p1": 0.00, "rel": 1.00},
+    "o3_coast_-6K":      {"windows": ("O3_EOD_COAST",),                      "kind": "o3", "p1": -1.0, "rel": 0.0},
+    "o3_relax_0.60":     {"windows": ("O3_EOD_COAST",),                      "kind": "o3", "p1": 0.00, "rel": 0.60},
+    "o3_coast+relax":    {"windows": ("O3_EOD_COAST",),                      "kind": "o3", "p1": -1.0, "rel": 0.80},
+}
+
+
+def _smdp_v5_snapshot_worker(args):
+    scen_rel, code_dir_str, data_root_str, rollout_steps, weights_np = args
+    for p in (data_root_str, code_dir_str):
+        if p and p not in sys.path:
+            sys.path.insert(0, p)
+    os.chdir(data_root_str)
+    import gin
+    gin.clear_config()
+    from smart_buildings.evaluate import create_building_meta_data, load_hybrid_environment
+    try:
+        from smart_buildings.smart_control.simulator.stochastic_convection_simulator import _seed_kernel_rng
+    except Exception:
+        def _seed_kernel_rng(_s):
+            return None
+
+    sc_path = Path(data_root_str) / "smart_buildings" / "training_scenarios" / scen_rel
+    climate = scen_rel.split("/")[-1].split("_")[0]
+    env = load_hybrid_environment(sc_path / "config.gin")
+    env.metrics_path = None
+    env._occupancy_normalization_constant = 125.0
+    obs, _ = env.reset()
+    bldg_meta = create_building_meta_data(env, sc_path)
+    aspec = env.action_spec()
+    base_cls = NextGenCrownV5Policy if NextGenCrownV5Policy is not None else NextGenCrownV4Policy
+    pol = base_cls(bldg_meta, aspec)
+    smdp_actor = (
+        SMDPOptionNumpyActor(weights_np)
+        if (weights_np is not None and SMDPOptionNumpyActor is not None and weights_np.get("arch") == "smdp_options_v4")
+        else None
+    )
+
+    captured: dict[str, dict[str, Any]] = {}
+    base_trace: list[float] = []
+
+    for st in range(rollout_steps):
+        obs_arr = np.asarray(obs, dtype=float).reshape(-1)
+        hr = float(pol._hour(obs_arr))
+        rem_open = (pol.start_hour - hr) % 24.0
+        elapsed = (hr - pol.start_hour) % 24.0
+        rem_close = (pol.end_hour - hr) % 24.0
+        is_wkday = pol._is_confirmed_weekday(obs_arr) if hasattr(pol, "_is_confirmed_weekday") else True
+        mode = bool(obs_arr[pol.comfort_now_index] > 0.5) if pol.comfort_now_index is not None else False
+        soon = bool(obs_arr[pol.comfort_soon_index] > 0.5) if pol.comfort_soon_index is not None else False
+        empty_rel = bool(getattr(pol, "_cur_step_empty_relaxed", False))
+        rem_steps = int(rollout_steps) - st - 1
+
+        if rem_steps >= 18 and is_wkday and not empty_rel:
+            pos_hits: list[tuple[str, int, int]] = []
+            is_mon = (_decode_dow(pol, obs_arr) == 0) if _decode_dow is not None else (st < 320)
+            if "O1_PRECOND_DAY1" not in captured and (not mode) and is_mon and (3.85 <= rem_open <= 4.10):
+                hor = min(102, rem_steps)
+                pos_hits.append(("O1_PRECOND_DAY1", hor, min(66, hor)))
+            elif "O1_PRECOND_LRN" not in captured and (not is_mon) and (not mode) and (3.85 <= rem_open <= 4.10):
+                hor = min(102, rem_steps)
+                pos_hits.append(("O1_PRECOND_LRN", hor, min(66, hor)))
+            if "V5_MORNING_0500" not in captured and st >= 144 and soon and (not mode) and abs(hr - 5.0) < 0.04:
+                hor = min(48, rem_steps)
+                pos_hits.append(("V5_MORNING_0500", hor, min(12, hor)))
+            if "O2_OCC_MORN" not in captured and st >= 80 and mode and (1.50 <= elapsed <= 1.65) and (rem_close > 0.75):
+                hor = min(54, rem_steps)
+                pos_hits.append(("O2_OCC_MORN", hor, hor))
+            if "O2_OCC_PEAK" not in captured and st >= 140 and mode and (12.0 <= hr <= 12.15) and (rem_close > 0.75):
+                hor = min(63, rem_steps)
+                pos_hits.append(("O2_OCC_PEAK", hor, hor))
+            if "O3_EOD_COAST" not in captured and st >= 200 and mode and (0.60 <= rem_close <= 0.75):
+                hor = min(24, rem_steps)
+                pos_hits.append(("O3_EOD_COAST", hor, min(9, hor)))
+
+            valid_hits = [(pn, h, w) for pn, h, w in pos_hits if h >= 8]
+            if valid_hits:
+                snap_core = {
+                    "step": st,
+                    "hour": round(hr, 2),
+                    "obs": obs_arr.copy(),
+                    "pol": copy.deepcopy(pol),
+                    "env": _clone_env_fast(env),
+                    "py_rng": random.getstate(),
+                    "np_rng": np.random.get_state(),
+                }
+                for pn, h, w in valid_hits:
+                    captured[pn] = {**snap_core, "horizon": int(h), "win_steps": int(w)}
+
+        act = pol.get_action(obs_arr)
+        obs, r, _, _, _ = env.step(act)
+        base_trace.append(float(r))
+
+    rows = []
+    for pos_name, snap in sorted(captured.items()):
+        s0 = int(snap["step"])
+        hor = int(snap["horizon"])
+        win_n = int(snap["win_steps"])
+        uninterrupted_r = float(sum(base_trace[s0: s0 + hor]))
+        b_seed = 92000 + s0
+
+        arms_to_run = [
+            (an, sp) for an, sp in SMDP_V5_COUNTERFACTUAL_ARMS.items()
+            if sp["windows"] == "ALL" or pos_name in sp["windows"]
+        ]
+        if smdp_actor is not None and pos_name != "V5_MORNING_0500":
+            arms_to_run.append(("99_trained_smdp", {"kind": "trained_smdp"}))
+
+        base_stats = None
+        mask_o1 = compute_smdp_option_mask(snap["pol"], snap["obs"], "o1") if compute_smdp_option_mask is not None else np.ones(1, np.float32)
+        mask_o2 = compute_smdp_option_mask(snap["pol"], snap["obs"], "o2") if compute_smdp_option_mask is not None else np.ones(2, np.float32)
+        mask_o3 = compute_smdp_option_mask(snap["pol"], snap["obs"], "o3") if compute_smdp_option_mask is not None else np.ones(2, np.float32)
+
+        for arm_name, spec in arms_to_run:
+            random.setstate(snap["py_rng"])
+            np.random.set_state(snap["np_rng"])
+            _seed_kernel_rng(b_seed)
+            env_b = _clone_env_fast(snap["env"])
+            pol_b = copy.deepcopy(snap["pol"])
+            obs_b = snap["obs"].copy()
+            n_ahus_b = max(int(pol_b.num_ahus), 1)
+            kind = spec["kind"]
+
+            if kind == "v4_no_h1b":
+                pol_b.parameters["final_step_lead_n"] = 0
+
+            rt_b = (
+                SMDPOptionRuntime(smdp_actor, base_key="crown_v5", deterministic=True, record_events=False)
+                if (kind == "trained_smdp" and smdp_actor is not None and SMDPOptionRuntime is not None)
+                else None
+            )
+            exp_log_opt = (
+                "O1" if pos_name.startswith("O1_")
+                else ("O2_MORN" if pos_name == "O2_OCC_MORN" else ("O2_PEAK" if pos_name == "O2_OCC_PEAK" else "O3"))
+            )
+
+            tot_r = win_r = debt_r = tot_cmf = tot_eng = tot_crb = 0.0
+            for k in range(hor):
+                mode_k = bool(obs_b[pol_b.comfort_now_index] > 0.5) if pol_b.comfort_now_index is not None else False
+                empty_k = bool(getattr(pol_b, "_cur_step_empty_relaxed", False))
+                hr_k = float(pol_b._hour(obs_b))
+                rem_close_k = (pol_b.end_hour - hr_k) % 24.0
+
+                pa_k = np.zeros(2, dtype=np.float32)
+                aa_k = np.zeros(n_ahus_b, dtype=np.float32)
+                if kind == "o1" and (not mode_k) and (not empty_k):
+                    pa_k = np.array([float(spec["a0"] * mask_o1[0]), 0.0], dtype=np.float32)
+                elif kind == "morn_tank" and (not mode_k) and (not empty_k):
+                    pa_k = np.array([0.0, float(spec["p1"])], dtype=np.float32)
+                elif kind == "o2" and mode_k and (not empty_k) and (rem_close_k > 0.75):
+                    same_tariff = (pos_name == "O2_OCC_MORN" and hr_k < 12.0) or (pos_name == "O2_OCC_PEAK" and hr_k >= 12.0)
+                    if same_tariff:
+                        pa_k = np.array([0.0, float(spec["p1"] * mask_o2[0])], dtype=np.float32)
+                        if spec["rel"] > 1e-6 and _compute_ahu_calm_shield is not None:
+                            ma_step, _ = _compute_ahu_calm_shield(pol_b, obs_b)
+                            aa_k = (float(spec["rel"] * mask_o2[1]) * ma_step).astype(np.float32)
+                elif kind == "o3" and mode_k and (not empty_k) and (0.0 < rem_close_k <= 0.75):
+                    pa_k = np.array([0.0, float(spec["p1"] * mask_o3[0])], dtype=np.float32)
+                    if spec["rel"] > 1e-6 and _compute_ahu_calm_shield is not None:
+                        ma_step, _ = _compute_ahu_calm_shield(pol_b, obs_b)
+                        aa_k = (float(spec["rel"] * mask_o3[1]) * ma_step).astype(np.float32)
+
+                if rt_b is not None:
+                    rt_b.step_before_action(pol_b, obs_b, st=s0 + k)
+                    if k > 0 and rt_b.logical_opt != exp_log_opt:
+                        _apply_policy_macro_action(pol_b, np.zeros(2, np.float32), np.zeros(n_ahus_b, np.float32), "crown_v5")
+                elif _apply_policy_macro_action is not None:
+                    _apply_policy_macro_action(pol_b, pa_k, aa_k, "crown_v5")
+                else:
+                    pol_b.set_rl_macro_action(pa_k, ahu_band_actions=None, ahu_relax_actions=aa_k)
+
+                act_b = pol_b.get_action(obs_b)
+                obs_b, r_b, _, _, _ = env_b.step(act_b)
+                obs_b = np.asarray(obs_b, dtype=float).reshape(-1)
+                rr = env_b.reward_function.compute_reward(env_b.building.reward_info)
+                r_val = float(r_b)
+                tot_r += r_val
+                if k < win_n:
+                    win_r += r_val
+                else:
+                    debt_r += r_val
+                tot_cmf += float(rr.normalized_productivity_regret)
+                tot_eng += float(rr.normalized_energy_cost)
+                tot_crb += float(rr.normalized_carbon_emission)
+
+            if arm_name == "00_v5_base":
+                base_stats = (tot_r, win_r, debt_r, tot_cmf, tot_eng, tot_crb, abs(tot_r - uninterrupted_r))
+
+            rows.append({
+                "scenario": scen_rel,
+                "climate": climate,
+                "position": pos_name,
+                "step": s0,
+                "hour": snap["hour"],
+                "horizon_m": hor * 5,
+                "win_m": win_n * 5,
+                "arm": arm_name,
+                "tot_r": tot_r,
+                "d_tot": tot_r - base_stats[0],
+                "d_win": win_r - base_stats[1],
+                "d_debt": debt_r - base_stats[2],
+                "d_cmf": tot_cmf - base_stats[3],
+                "d_eng": tot_eng - base_stats[4],
+                "d_crb": tot_crb - base_stats[5],
+                "parity_err": base_stats[6],
+            })
+            del env_b, pol_b
+        snap["env"] = None
+        gc.collect()
+
+    del env, pol, captured
+    gc.collect()
+    return rows
+
+
+def run_smdp_v5_snapshot_audit(
+    code_dir: Path,
+    data_root: Path,
+    out_dir: Path,
+    scenarios: list[str] = SCENARIOS_SNAPSHOT_5,
+    rollout_steps: int = 1152,
+    n_workers: int = 4,
+    weights_path: Path | None = None,
+):
+    """Unified Snapshot Audit combining Crown v4 baseline, Crown v5 (H1b), and SMDP Options v4 arms."""
+    w_np = None
+    if weights_path is not None and Path(weights_path).exists():
+        w_np = json.loads(Path(weights_path).read_text(encoding="utf-8"))
+    elif Path("/kaggle/input").exists():
+        for cand in sorted(Path("/kaggle/input").rglob("hierarchical_ppo_weights.json")):
+            try:
+                d = json.loads(cand.read_text(encoding="utf-8"))
+                if isinstance(d, dict) and d.get("arch") == "smdp_options_v4":
+                    w_np = d
+                    print(f"Loaded SMDP weights for snapshot comparison: {cand}", flush=True)
+                    break
+            except Exception:
+                continue
+
+    print(
+        f"\n=== UNIFIED CROWN V4 + CROWN V5 (H1b) + SMDP OPTIONS V4 SNAPSHOT AUDIT "
+        f"({len(scenarios)} climates, rollout={rollout_steps} steps, workers={n_workers}) ===",
+        flush=True,
+    )
+    t0 = time.perf_counter()
+    tasks = [(s, str(code_dir), str(data_root), int(rollout_steps), w_np) for s in scenarios]
+    all_rows = []
+    ctx = multiprocessing.get_context("fork" if os.name != "nt" else "spawn")
+    with concurrent.futures.ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
+        futs = {ex.submit(_smdp_v5_snapshot_worker, t): t[0] for t in tasks}
+        for idx, fut in enumerate(concurrent.futures.as_completed(futs), 1):
+            rlist = fut.result()
+            all_rows.extend(rlist)
+            n_pos = len({r["position"] for r in rlist})
+            print(f"  [{idx}/{len(tasks)}] SMDP+V5 snapshot done: {futs[fut]} ({n_pos} windows, {time.perf_counter()-t0:.1f}s)", flush=True)
+
+    df_out = pd.DataFrame(all_rows)
+    out_csv = out_dir / "smdp_v5_snapshot_oracle.csv"
+    df_out.to_csv(out_csv, index=False)
+
+    max_par = float(df_out["parity_err"].max()) if len(df_out) else 0.0
+    print(f"\nSaved: {out_csv} ({len(df_out)} rows) | max |clone_v5_base - uninterrupted| = {max_par:.8f}")
+
+    # Table S1: Crown v5 (H1b) vs Crown v4 head-to-head
+    v4_sub = df_out[df_out["arm"] == "01_v4_no_h1b"].copy()
+    if len(v4_sub):
+        v4_sub["v5_minus_v4_tot"] = -v4_sub["d_tot"]
+        v4_sub["v5_minus_v4_cmf"] = -v4_sub["d_cmf"]
+        v4_sub["v5_minus_v4_eng"] = -v4_sub["d_eng"]
+        print("\n" + "=" * 105)
+        print("[BANG S1] CROWN V5 (H1b) VS CROWN V4 HEAD-TO-HEAD TAI CUA SO BUOI SANG (> 0 LA CROWN V5 THANG)")
+        print("=" * 105)
+        print(v4_sub[["position", "scenario", "horizon_m", "v5_minus_v4_tot", "v5_minus_v4_cmf", "v5_minus_v4_eng"]].round(5).to_string(index=False))
+
+    # Table S2: Mean (d_tot, d_win, d_debt, d_cmf, d_eng, d_crb) by Option Window & Arm
+    non_base = df_out[df_out["arm"] != "00_v5_base"]
+    if len(non_base):
+        grp = non_base.groupby(["position", "arm"], as_index=False)[["d_tot", "d_win", "d_debt", "d_cmf", "d_eng", "d_crb"]].mean()
+        print("\n" + "=" * 105)
+        print("[BANG S2] TRUNG BINH QUA 5 KHI HAU THEO TUNG SMDP OPTION x ARM (d_tot = d_win + d_debt)")
+        print("  * Chu y: Neu O1 co d_win > 0 nhung d_debt < 0 -> bay 'No Nhiet Lien Option' da duoc loai bo!")
+        print("=" * 105)
+        print(grp.round(5).to_string(index=False))
+
+        # Table S3: Best Oracle arm per Option Window x Scenario (only strictly beneficial arms vs v5 base)
+        smdp_only = non_base[non_base["arm"] != "01_v4_no_h1b"]
+        if len(smdp_only):
+            best_idx = smdp_only.groupby(["position", "scenario"])["d_tot"].idxmax()
+            df_best = smdp_only.loc[best_idx].sort_values(["position", "scenario"])
+            print("\n" + "=" * 105)
+            print("[BANG S3] ORACLE ARM MANH NHAT TAI TUNG SMDP OPTION x KICH BAN SO VOI CROWN V5 BASE")
+            print("=" * 105)
+            print(df_best[["position", "scenario", "horizon_m", "arm", "d_tot", "d_win", "d_debt", "d_cmf", "d_eng"]].round(5).to_string(index=False))
+
+    return df_out

@@ -48,12 +48,18 @@ try:
     from nextgen_crown_v4 import NextGenCrownV4Policy
 except ImportError:  # pragma: no cover
     NextGenCrownV4Policy = None
+try:
+    from nextgen_crown_v5 import NextGenCrownV5Policy
+except ImportError:  # pragma: no cover
+    NextGenCrownV5Policy = None
 
 BASE_POLICY_MAP = {
     "apex_v3": NextGenApexV3CleanBasePolicy,
 }
 if NextGenCrownV4Policy is not None:
     BASE_POLICY_MAP["crown_v4"] = NextGenCrownV4Policy
+if NextGenCrownV5Policy is not None:
+    BASE_POLICY_MAP["crown_v5"] = NextGenCrownV5Policy
 
 # Entity-factored v3 physical dimensions (building-size agnostic)
 ZONE_FEAT_DIM = 10
@@ -502,6 +508,7 @@ def make_zero_init_smdp_weights(seed: int = 42) -> dict[str, Any]:
     return {
         "arch": "smdp_options_v4",
         "zero_init_identity": True,
+        "zero_anchor_relax": True,
         "macro_steps": MACRO_STEPS,
         "relax_prior": float(RELAX_PRIOR_LOGIT),
         "o1": _head(O1_DIM, 1),
@@ -714,6 +721,7 @@ class SMDPOptionNumpyActor:
     def __init__(self, weights: dict[str, Any]):
         self.arch = str(weights.get("arch", "smdp_options_v4"))
         self.zero_init_identity = bool(weights.get("zero_init_identity", False))
+        self.zero_anchor_relax = bool(weights.get("zero_anchor_relax", False))
         self.relax_prior = float(weights.get("relax_prior", RELAX_PRIOR_LOGIT))
         self.heads: dict[str, dict[str, np.ndarray]] = {}
         for k in ("o1", "o2", "o3"):
@@ -736,13 +744,31 @@ class SMDPOptionNumpyActor:
         return np.array([mu_res[0], self.relax_prior + mu_res[1]], dtype=np.float32)
 
     @staticmethod
-    def squash_latent(opt_type: str, u: np.ndarray) -> np.ndarray:
+    def squash_latent_with_prior(
+        opt_type: str,
+        u: np.ndarray,
+        relax_prior: float = RELAX_PRIOR_LOGIT,
+        zero_anchor_relax: bool = False,
+    ) -> np.ndarray:
         uv = np.asarray(u, dtype=np.float32).reshape(-1)
         if opt_type == "o1":
             return np.array([math.tanh(float(np.clip(uv[0], -8.0, 8.0)))], dtype=np.float32)
         a0 = math.tanh(float(np.clip(uv[0], -8.0, 8.0)))
-        a1 = 1.0 / (1.0 + math.exp(-float(np.clip(uv[1], -15.0, 15.0))))
+        raw_sig = 1.0 / (1.0 + math.exp(-float(np.clip(uv[1], -15.0, 15.0))))
+        if zero_anchor_relax:
+            s0 = 1.0 / (1.0 + math.exp(-float(np.clip(relax_prior, -15.0, 15.0))))
+            a1 = max(0.0, (raw_sig - s0) / max(1.0 - s0, 1e-8))
+        else:
+            a1 = raw_sig
         return np.array([a0, a1], dtype=np.float32)
+
+    def squash_latent(self, opt_type: str, u: np.ndarray) -> np.ndarray:
+        return self.squash_latent_with_prior(
+            opt_type,
+            u,
+            relax_prior=self.relax_prior,
+            zero_anchor_relax=self.zero_anchor_relax,
+        )
 
     def sample_or_act(
         self,
@@ -936,6 +962,7 @@ if NextGenCrownV4Policy is not None:
         """Deployable Pure-NumPy Semi-MDP Options / Entity-Factored RL Policy on NextGen Crown v4 Base (0 PyTorch)."""
 
         name = "crown_v4_hierarchical_ppo"
+        BASE_POLICY_KEY: str = "crown_v4"
         WEIGHTS_DICT: dict | None = None
         DEFAULT_MACRO_STEPS: int = MACRO_STEPS
 
@@ -951,7 +978,7 @@ if NextGenCrownV4Policy is not None:
             self._arch = str(w.get("arch", "smdp_options_v4")) if isinstance(w, dict) else "none"
             self._smdp_actor = SMDPOptionNumpyActor(w) if (isinstance(w, dict) and self._arch == "smdp_options_v4") else None
             self._smdp_runtime = (
-                SMDPOptionRuntime(self._smdp_actor, base_key="crown_v4", deterministic=True)
+                SMDPOptionRuntime(self._smdp_actor, base_key=self.BASE_POLICY_KEY, deterministic=True)
                 if self._smdp_actor is not None
                 else None
             )
@@ -999,8 +1026,21 @@ else:  # pragma: no cover
     CrownV4HierarchicalRLPolicy = None
 
 
+if CrownV4HierarchicalRLPolicy is not None and NextGenCrownV5Policy is not None:
+    class CrownV5HierarchicalRLPolicy(CrownV4HierarchicalRLPolicy, NextGenCrownV5Policy):
+        """Deployable Pure-NumPy Semi-MDP Options / Entity-Factored RL Policy on NextGen Crown v5 Base (0 PyTorch)."""
+
+        name = "crown_v5_hierarchical_ppo"
+        BASE_POLICY_KEY: str = "crown_v5"
+
+    NextGenCrownV5PPOCandidate = CrownV5HierarchicalRLPolicy
+else:  # pragma: no cover
+    CrownV5HierarchicalRLPolicy = None
+    NextGenCrownV5PPOCandidate = None
+
+
 def _apply_policy_macro_action(pol, pa: np.ndarray, aa: np.ndarray, base_key: str):
-    if base_key == "crown_v4" and hasattr(pol, "rl_ahu_relax_k"):
+    if base_key in ("crown_v4", "crown_v5") and hasattr(pol, "rl_ahu_relax_k"):
         pol.set_rl_macro_action(pa, ahu_band_actions=None, ahu_relax_actions=aa)
     else:
         pol.set_rl_macro_action(pa, aa)
@@ -1474,7 +1514,7 @@ def _eval_val_snapshots_worker(args):
             is_mon = _decode_dow(pol, obs_arr) == 0
             if "O1_PRECOND_DAY1" not in captured and (not mode) and is_mon and (3.85 <= rem_open <= 4.10):
                 pos_key = "O1_PRECOND_DAY1"
-                opt_hor = min(66, rem_steps)
+                opt_hor = min(102, rem_steps)  # 8.5h: 02:00 -> 10:30 AM (captures O1 pre-dawn + O2 cold-slab debt)
             elif (
                 "O1_PRECOND_LRN" not in captured
                 and (not is_mon)
@@ -1482,7 +1522,7 @@ def _eval_val_snapshots_worker(args):
                 and (3.85 <= rem_open <= 4.10)
             ):
                 pos_key = "O1_PRECOND_LRN"
-                opt_hor = min(66, rem_steps)
+                opt_hor = min(102, rem_steps)
             elif "O2_OCC_MORN" not in captured and st >= 80 and mode and (1.50 <= elapsed <= 1.65) and (rem_close > 0.75):
                 pos_key = "O2_OCC_MORN"
                 opt_hor = min(54, rem_steps)
@@ -1491,7 +1531,7 @@ def _eval_val_snapshots_worker(args):
                 opt_hor = min(54, rem_steps)
             elif "O3_EOD_COAST" not in captured and st >= 200 and mode and (0.60 <= rem_close <= 0.75):
                 pos_key = "O3_EOD_COAST"
-                opt_hor = min(12, rem_steps)
+                opt_hor = min(18, rem_steps)
 
             if pos_key is not None and opt_hor >= 8:
                 captured[pos_key] = {
@@ -1527,6 +1567,11 @@ def _eval_val_snapshots_worker(args):
             )
             prev_oat_b = None
             tot_r = tot_cmf = 0.0
+            n_ahus_b = max(pol_b.num_ahus, 1)
+            expected_log_opt = (
+                "O1" if pos_key.startswith("O1_")
+                else ("O2_MORN" if pos_key == "O2_OCC_MORN" else ("O2_PEAK" if pos_key == "O2_OCC_PEAK" else "O3"))
+            )
             for k in range(h_use):
                 if rt_b is not None:
                     rt_b.step_before_action(pol_b, obs_b, st=snap["step"] + k)
@@ -1535,6 +1580,8 @@ def _eval_val_snapshots_worker(args):
                         tnk_k = float(getattr(pol_b, "rl_tank_bias_k", 0.0))
                         rel_u = float(np.mean(getattr(pol_b, "rl_ahu_relax_k", np.zeros(1))))
                         first_act = (pre_h, tnk_k, rel_u)
+                    elif rt_b.logical_opt != expected_log_opt:
+                        _apply_policy_macro_action(pol_b, np.zeros(2, np.float32), np.zeros(n_ahus_b, np.float32), str(base_key))
                 elif use_rl and legacy_actor is not None:
                     if k % max(1, int(macro_steps)) == 0:
                         st_b, prev_oat_b = extract_entity_macro_state(pol_b, obs_b, prev_oat_b, macro_steps=macro_steps)
@@ -1891,6 +1938,7 @@ def _build_smdp_torch_policy_cls():
             return {
                 "arch": "smdp_options_v4",
                 "zero_init_identity": bool(zero_init_identity),
+                "zero_anchor_relax": True,
                 "macro_steps": MACRO_STEPS,
                 "relax_prior": float(self.relax_prior),
                 "o1": self.heads["o1"].export_dict(),
@@ -1907,7 +1955,7 @@ def compute_telescoping_smdp_returns(
     step_cmf: np.ndarray,
     base_step_r: np.ndarray,
     base_step_cmf: np.ndarray,
-    gamma_opt: float = 0.20,
+    gamma_opt: float = 1.0,
 ) -> tuple[list[dict[str, Any]], float, float]:
     """Compute exact Paired Control-Variate option differential returns `dr` and same-day SMDP returns `dG`.
 
@@ -1963,7 +2011,7 @@ def train_smdp_options(
     n_steps: int = 2016,
     train_steps: int | None = 1080,
     lr: float = 2.5e-3,
-    gamma_opt: float = 0.20,
+    gamma_opt: float = 1.0,
     clip_eps: float = 0.20,
     beta_anchor: float = 0.04,
     ppo_epochs: int = 8,
@@ -1972,7 +2020,7 @@ def train_smdp_options(
     fold_id: int = 1,
     seed: int = 42,
     out_weights: Path | None = None,
-    base_policy: str = "crown_v4",
+    base_policy: str = "crown_v5",
 ) -> tuple[float, float]:
     """Train Phase-Factored SMDP Options (`smdp_options_v4`) via Paired Control-Variate GePPO + KL Anchor."""
     import csv
@@ -2106,7 +2154,7 @@ def train_smdp_options(
         if n_steps < 300 or not probe_scens:
             return
         t_sp = time.time()
-        p_roll = min(620, int(n_steps))
+        p_roll = min(720, int(n_steps))
         p_tasks = [(str(s), str(repo_dir), str(data_root), w_cand, p_roll, 54, MACRO_STEPS, base_key) for s in probe_scens]
         with ProcessPoolExecutor(max_workers=min(len(p_tasks), n_workers), mp_context=ctx) as ex:
             out_lists = list(ex.map(_eval_val_snapshots_worker, p_tasks))
@@ -2413,7 +2461,7 @@ def train_hierarchical_ppo(
     fold_id: int = 1,
     seed: int = 42,
     out_weights: Path | None = None,
-    base_policy: str = "crown_v4",
+    base_policy: str = "crown_v5",
     warmup_from_snapshots: bool = False,
     warm_rollout_steps: int = 1152,
     warm_horizon: int = 36,
@@ -2451,7 +2499,7 @@ if __name__ == "__main__":
     ap.add_argument("--lr", type=float, default=2.5e-3)
     ap.add_argument("--split", choices=["building_fold", "scenario"], default="building_fold")
     ap.add_argument("--fold", type=int, default=1)
-    ap.add_argument("--base-policy", choices=["crown_v4", "apex_v3"], default="crown_v4")
+    ap.add_argument("--base-policy", choices=["crown_v5", "crown_v4", "apex_v3"], default="crown_v5")
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
     train_smdp_options(

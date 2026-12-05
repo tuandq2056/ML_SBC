@@ -536,7 +536,7 @@ class NextGenApexV3CleanBasePolicy(
             return target
         min_floor = self.TANK_MIN_HEATING_TARGET_K if self._is_tank_boiler is True else self.MIN_HEATING_TARGET_K
         if target <= 310.05:
-            shifted = float(np.clip(318.0 + bias, 310.0, 348.0))
+            shifted = float(np.clip(318.0 + bias, 310.0, 350.0))
         else:
             req = float(
                 np.clip(
@@ -556,8 +556,8 @@ class NextGenApexV3CleanBasePolicy(
             coil_floor = min_floor
             if heating_now and req > 310.05:
                 if self._is_tank_boiler is not True or observed <= req + 1.0:
-                    coil_floor = max(min_floor, min(req, 348.0))
-            shifted = float(np.clip(target + bias, coil_floor, 348.0))
+                    coil_floor = max(min_floor, min(req, 350.0))
+            shifted = float(np.clip(target + bias, coil_floor, 350.0))
             if self._is_tank_boiler is not True and heating_now:
                 if self.water_observation_valid and np.isfinite(self.water_target_observed):
                     floor_step = max(
