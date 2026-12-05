@@ -52,6 +52,10 @@ try:
     from nextgen_crown_v5 import NextGenCrownV5Policy
 except ImportError:  # pragma: no cover
     NextGenCrownV5Policy = None
+try:
+    from nextgen_crown_v6 import NextGenCrownV6Policy
+except ImportError:  # pragma: no cover
+    NextGenCrownV6Policy = None
 
 BASE_POLICY_MAP = {
     "apex_v3": NextGenApexV3CleanBasePolicy,
@@ -60,6 +64,8 @@ if NextGenCrownV4Policy is not None:
     BASE_POLICY_MAP["crown_v4"] = NextGenCrownV4Policy
 if NextGenCrownV5Policy is not None:
     BASE_POLICY_MAP["crown_v5"] = NextGenCrownV5Policy
+if NextGenCrownV6Policy is not None:
+    BASE_POLICY_MAP["crown_v6"] = NextGenCrownV6Policy
 
 # Entity-factored v3 physical dimensions (building-size agnostic)
 ZONE_FEAT_DIM = 10
@@ -532,7 +538,7 @@ def _decode_dow(pol, obs_arr: np.ndarray) -> int:
 
 
 def _compute_ahu_calm_shield(pol, obs_arr: np.ndarray) -> tuple[np.ndarray, float]:
-    """Return `(mask_ahu_K, calm_zone_frac)` enforcing fast zone comfort & observer error shields."""
+    """Return `(mask_ahu_K, calm_zone_frac)` enforcing fast zone comfort & observer error shields on OCCUPIED zones."""
     n_ahus = max(int(pol.num_ahus), 1)
     mask_a = np.zeros(n_ahus, dtype=np.float32)
     zt = pol._zone_temperatures(obs_arr)
@@ -540,16 +546,22 @@ def _compute_ahu_calm_shield(pol, obs_arr: np.ndarray) -> tuple[np.ndarray, floa
         return mask_a, 0.0
     cb_lo, cb_hi = float(pol.comfort_band[0]), float(pol.comfort_band[1])
     err_arr = np.where(np.isfinite(pol.model_error), np.maximum(pol.model_error, 0.0), 1.0)
-    calm_z = (zt >= cb_lo + 0.015) & (zt <= cb_hi - 0.015) & (err_arr <= 0.06)
-    calm_frac = float(np.mean(calm_z))
+    rel_z = getattr(pol, "_occ_active_released", None)
+    has_rel = rel_z is not None and len(rel_z) == zt.size and bool(np.any(rel_z))
+    occ_mask = ~rel_z if has_rel else np.ones(zt.size, dtype=bool)
+    calm_z = occ_mask & (zt >= cb_lo + 0.015) & (zt <= cb_hi - 0.015) & (err_arr <= 0.06)
+    n_occ = max(int(np.sum(occ_mask)), 1)
+    calm_frac = float(np.sum(calm_z)) / float(n_occ)
     if not np.any(calm_z):
         return mask_a, calm_frac
     for k in range(n_ahus):
         grp = pol.groups[k] if k < len(pol.groups) else np.empty(0, dtype=int)
         if grp.size:
-            tg = zt[grp]
-            if (not bool(np.any((tg < cb_lo) | (tg > cb_hi)))) and bool(np.any(calm_z[grp])):
-                mask_a[k] = 1.0
+            occ_grp = grp[occ_mask[grp]]
+            if occ_grp.size:
+                tg = zt[occ_grp]
+                if (not bool(np.any((tg < cb_lo) | (tg > cb_hi)))) and bool(np.any(calm_z[grp])):
+                    mask_a[k] = 1.0
     return mask_a, calm_frac
 
 
@@ -672,6 +684,8 @@ def extract_smdp_option_context(
         _, calm_frac = _compute_ahu_calm_shield(pol, obs_arr)
         relax_arr = getattr(pol, "_relax", None)
         relax_mean = float(np.mean(relax_arr)) / 0.04 if (relax_arr is not None and len(relax_arr) > 0) else 0.0
+        rel_z = getattr(pol, "_occ_active_released", None)
+        zt_occ = zt[~rel_z] if (rel_z is not None and len(rel_z) == zt.size and bool(np.any(~rel_z))) else zt
         raw = np.array([
             (oat_c - 15.0) / 15.0,
             d_oat / 3.0,
@@ -680,8 +694,8 @@ def extract_smdp_option_context(
             tank_sign,
             (tank_k - 328.0) / 15.0,
             pump_dp / 20.0,
-            float(np.min(zt - cb_lo)) / 1.5,
-            float(np.min(cb_hi - zt)) / 1.5,
+            float(np.min(zt_occ - cb_lo)) / 1.5,
+            float(np.min(cb_hi - zt_occ)) / 1.5,
             calm_frac,
             float(np.mean(err_arr)) * 10.0,
             relax_mean,
@@ -698,13 +712,15 @@ def extract_smdp_option_context(
         _, calm_frac = _compute_ahu_calm_shield(pol, obs_arr)
         tank_surplus = ((tank_k - 315.0) / 25.0) if (is_tank is True and water_valid) else 0.0
         occ_raw = _safe_float(obs_arr[pol.occupancy_index], 0.0) if pol.occupancy_index is not None else 0.0
+        rel_z = getattr(pol, "_occ_active_released", None)
+        zt_occ = zt[~rel_z] if (rel_z is not None and len(rel_z) == zt.size and bool(np.any(~rel_z))) else zt
         raw = np.array([
             (oat_c - 15.0) / 15.0,
             float(np.mean(free)) / 0.5,
             float(np.min(free)) / 0.5,
             float(np.max(free)) / 0.5,
-            float(np.min(zt - cb_lo)) / 1.0,
-            float(np.min(cb_hi - zt)) / 1.0,
+            float(np.min(zt_occ - cb_lo)) / 1.0,
+            float(np.min(cb_hi - zt_occ)) / 1.0,
             calm_frac,
             tank_surplus,
             tou_norm,
@@ -831,6 +847,8 @@ class SMDPOptionRuntime:
 
     def step_before_action(self, pol, obs_arr: np.ndarray, st: int = 0):
         n_ahus = max(int(pol.num_ahus), 1)
+        if hasattr(pol, "_ensure_occ_sensed"):
+            pol._ensure_occ_sensed(obs_arr)
         if self.actor is None or (self.deterministic and self.actor.zero_init_identity):
             _apply_policy_macro_action(pol, np.zeros(2, dtype=np.float32), np.zeros(n_ahus, dtype=np.float32), self.base_key)
             return
@@ -1039,8 +1057,21 @@ else:  # pragma: no cover
     NextGenCrownV5PPOCandidate = None
 
 
+if CrownV4HierarchicalRLPolicy is not None and NextGenCrownV6Policy is not None:
+    class CrownV6HierarchicalRLPolicy(CrownV4HierarchicalRLPolicy, NextGenCrownV6Policy):
+        """Deployable Pure-NumPy Semi-MDP Options / Entity-Factored RL Policy on NextGen Crown v6 Base (0 PyTorch)."""
+
+        name = "crown_v6_hierarchical_ppo"
+        BASE_POLICY_KEY: str = "crown_v6"
+
+    NextGenCrownV6PPOCandidate = CrownV6HierarchicalRLPolicy
+else:  # pragma: no cover
+    CrownV6HierarchicalRLPolicy = None
+    NextGenCrownV6PPOCandidate = None
+
+
 def _apply_policy_macro_action(pol, pa: np.ndarray, aa: np.ndarray, base_key: str):
-    if base_key in ("crown_v4", "crown_v5") and hasattr(pol, "rl_ahu_relax_k"):
+    if base_key in ("crown_v4", "crown_v5", "crown_v6") and hasattr(pol, "rl_ahu_relax_k"):
         pol.set_rl_macro_action(pa, ahu_band_actions=None, ahu_relax_actions=aa)
     else:
         pol.set_rl_macro_action(pa, aa)
@@ -2020,7 +2051,7 @@ def train_smdp_options(
     fold_id: int = 1,
     seed: int = 42,
     out_weights: Path | None = None,
-    base_policy: str = "crown_v5",
+    base_policy: str = "crown_v6",
 ) -> tuple[float, float]:
     """Train Phase-Factored SMDP Options (`smdp_options_v4`) via Paired Control-Variate GePPO + KL Anchor."""
     import csv
@@ -2461,7 +2492,7 @@ def train_hierarchical_ppo(
     fold_id: int = 1,
     seed: int = 42,
     out_weights: Path | None = None,
-    base_policy: str = "crown_v5",
+    base_policy: str = "crown_v6",
     warmup_from_snapshots: bool = False,
     warm_rollout_steps: int = 1152,
     warm_horizon: int = 36,
@@ -2499,7 +2530,7 @@ if __name__ == "__main__":
     ap.add_argument("--lr", type=float, default=2.5e-3)
     ap.add_argument("--split", choices=["building_fold", "scenario"], default="building_fold")
     ap.add_argument("--fold", type=int, default=1)
-    ap.add_argument("--base-policy", choices=["crown_v5", "crown_v4", "apex_v3"], default="crown_v5")
+    ap.add_argument("--base-policy", choices=["crown_v6", "crown_v5", "crown_v4", "apex_v3"], default="crown_v6")
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
     train_smdp_options(

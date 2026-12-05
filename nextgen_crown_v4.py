@@ -996,17 +996,22 @@ class NextGenCrownV4Policy(NextGenApexV3CleanBasePolicy):
                     high = high.copy()
                     r_scale = 0.035 if (0.0 < rem_close <= 0.50) else 0.026
                     allow_low_relax = (self._cur_oat_c >= 10.0) or (0.0 < rem_close <= 0.50)
+                    rel_z = getattr(self, "_occ_active_released", None)
+                    has_rel = rel_z is not None and len(rel_z) == self.n_zones and bool(np.any(rel_z))
                     for ahu_i, grp in enumerate(self.groups):
                         if not grp.size or ahu_i >= self.rl_ahu_relax_k.size:
                             continue
                         u_rel = float(self.rl_ahu_relax_k[ahu_i])
                         if u_rel <= 1e-6:
                             continue
-                        # Group safety shield: abort relaxation if any zone in group is currently violating comfort_band
-                        tg_cur = temperature[grp]
+                        # Group safety shield on OCCUPIED rooms: ignore provably empty zones released by Crown v6
+                        occ_grp = grp[~rel_z[grp]] if has_rel else grp
+                        if not occ_grp.size:
+                            continue
+                        tg_cur = temperature[occ_grp]
                         if bool(np.any((tg_cur < cb_lo) | (tg_cur > cb_hi))):
                             continue
-                        cz = calm_zone[grp]
+                        cz = calm_zone[grp] & (~rel_z[grp] if has_rel else True)
                         if not np.any(cz):
                             continue
                         dk = r_scale * u_rel

@@ -35,7 +35,9 @@ import pytest
 from hierarchical_residual_ppo import (
     CrownV4HierarchicalRLPolicy,
     CrownV5HierarchicalRLPolicy,
+    CrownV6HierarchicalRLPolicy,
     _apply_policy_macro_action,
+    _compute_ahu_calm_shield,
     compute_telescoping_smdp_returns,
     make_zero_init_entity_weights,
     make_zero_init_smdp_weights,
@@ -48,6 +50,7 @@ from nextgen_crown_v4 import (
     NextGenCrownV4Policy,
 )
 from nextgen_crown_v5 import NextGenCrownV5Policy
+from nextgen_crown_v6 import NextGenCrownV6Policy
 from smart_buildings import evaluate as ev
 
 ROOT = Path(__file__).resolve().parent
@@ -465,7 +468,7 @@ def test_single_thread_omp1_latency_under_10ms_per_step():
         "import time, sys, gin\n"
         "from pathlib import Path\n"
         "from smart_buildings import evaluate as ev\n"
-        "from hierarchical_residual_ppo import CrownV4HierarchicalRLPolicy, make_zero_init_entity_weights\n"
+        "from hierarchical_residual_ppo import CrownV6HierarchicalRLPolicy, make_zero_init_smdp_weights\n"
         "assert 'torch' not in sys.modules\n"
         "for sc in ('building_train_8/fairbanks_8', 'building_train_2/fairbanks_2'):\n"
         "    cfg = Path('smart_buildings/training_scenarios') / sc\n"
@@ -473,7 +476,7 @@ def test_single_thread_omp1_latency_under_10ms_per_step():
         "    env = ev.load_hybrid_environment(cfg / 'config.gin')\n"
         "    env.metrics_path = None\n"
         "    meta = ev.create_building_meta_data(env, cfg)\n"
-        "    pol = CrownV4HierarchicalRLPolicy(meta, env.action_space, weights=make_zero_init_entity_weights(6))\n"
+        "    pol = CrownV6HierarchicalRLPolicy(meta, env.action_space, weights=make_zero_init_smdp_weights())\n"
         "    obs, _ = env.reset()\n"
         "    t_pol = 0.0\n"
         "    n = 120\n"
@@ -520,7 +523,7 @@ def test_crown_v4_notebooks_ast_metadata_zero_torch_and_extraction():
     assert "HEARTH_HOST_SMART_BUILDINGS_MAX_STEPS" in cell2_src
     assert "submission.parquet" in cell2_src
 
-    # Execute Cell 1 and verify all 7 modules extract, parse cleanly, and contain ZERO forbidden imports
+    # Execute Cell 1 and verify all 8 modules extract, parse cleanly, and contain ZERO forbidden imports
     ns = {}
     exec(cell1_src, ns)
     mod_dir = ns["MOD_DIR"]
@@ -532,6 +535,7 @@ def test_crown_v4_notebooks_ast_metadata_zero_torch_and_extraction():
         "nextgen_apex_hybrid.py",
         "nextgen_crown_v4.py",
         "nextgen_crown_v5.py",
+        "nextgen_crown_v6.py",
         "hierarchical_residual_ppo.py",
     ):
         fpath = mod_dir / fname
@@ -550,15 +554,15 @@ def test_crown_v4_notebooks_ast_metadata_zero_torch_and_extraction():
     iso_script = (
         f"import sys, pathlib; "
         f"sys.path = [r'{mod_dir_str}'] + [p for p in sys.path if p and str(pathlib.Path(p).resolve()).lower() != r'{repo_root_lower}']; "
-        "import nextgen_crown_v4, nextgen_crown_v5, hierarchical_residual_ppo; "
+        "import nextgen_crown_v4, nextgen_crown_v5, nextgen_crown_v6, hierarchical_residual_ppo; "
         "assert 'torch' not in sys.modules; "
-        f"assert str(pathlib.Path(nextgen_crown_v5.__file__).parent.resolve()).lower() == r'{mod_dir_str.lower()}'; "
-        "print('ISOLATED_OK', nextgen_crown_v5.NextGenCrownV5Policy.name, hierarchical_residual_ppo.CrownV5HierarchicalRLPolicy.name)"
+        f"assert str(pathlib.Path(nextgen_crown_v6.__file__).parent.resolve()).lower() == r'{mod_dir_str.lower()}'; "
+        "print('ISOLATED_OK', nextgen_crown_v6.NextGenCrownV6Policy.name, hierarchical_residual_ppo.CrownV6HierarchicalRLPolicy.name)"
     )
     with tempfile.TemporaryDirectory() as iso_cwd:
         iso_res = subprocess.run([sys.executable, "-c", iso_script], cwd=iso_cwd, capture_output=True, text=True)
         assert iso_res.returncode == 0, f"Isolated notebook import failed:\n{iso_res.stderr}"
-        assert "ISOLATED_OK nextgen_crown_v5 crown_v5_hierarchical_ppo" in iso_res.stdout
+        assert "ISOLATED_OK nextgen_crown_v6 crown_v6_hierarchical_ppo" in iso_res.stdout
 
     # 2. Updated GPU PPO training notebook
     trn_nb = json.loads(trn_nb_path.read_text(encoding="utf-8"))
@@ -572,7 +576,7 @@ def test_crown_v4_notebooks_ast_metadata_zero_torch_and_extraction():
     trn_cell2 = "".join(trn_code[1]["source"])
     assert "train_hierarchical_ppo" in trn_cell2
     assert "batch_scenarios=10" in trn_cell2
-    assert "base_policy='crown_v5'" in trn_cell2
+    assert "base_policy='crown_v6'" in trn_cell2
     assert "split_mode='building_fold'" in trn_cell2
 
     # 3. Unified Snapshot & Ablation verification notebook
@@ -585,7 +589,7 @@ def test_crown_v4_notebooks_ast_metadata_zero_torch_and_extraction():
     assert len(ver_code) == 4
     for c in ver_code:
         ast.parse("".join(c["source"]))
-    assert "run_smdp_v5_snapshot_audit" in "".join(ver_code[1]["source"])
+    assert "run_smdp_v6_snapshot_audit" in "".join(ver_code[1]["source"])
     assert "run_part2_snapshot_rl_oracle" in "".join(ver_code[2]["source"])
     assert "run_part1_leak_and_ablation" in "".join(ver_code[3]["source"])
     ver_c1 = "".join(ver_code[0]["source"])
@@ -596,6 +600,7 @@ def test_crown_v4_notebooks_ast_metadata_zero_torch_and_extraction():
         "nextgen_apex_hybrid.py",
         "nextgen_crown_v4.py",
         "nextgen_crown_v5.py",
+        "nextgen_crown_v6.py",
         "hierarchical_residual_ppo.py",
         "crown_v4_verifier.py",
     ):
@@ -687,3 +692,56 @@ def test_smdp_gamma_opt_1_eliminates_inter_option_thermal_debt():
     assert evs_out[1]["dr"] == pytest.approx(-0.07, abs=1e-6)
     # Under default gamma_opt=1.0, O1 dG must internalize O2's -0.07 thermal debt -> -0.02 net!
     assert evs_out[0]["dG"] == pytest.approx(-0.02, abs=1e-6)
+
+
+def test_crown_v6_occ_sensing_smdp_synergy_and_zero_init_parity(env_and_meta):
+    env, meta = env_and_meta
+    w_id = make_zero_init_smdp_weights(seed=11)
+    w_anc = make_zero_init_smdp_weights(seed=11)
+    w_anc["zero_init_identity"] = False
+
+    p_v6 = NextGenCrownV6Policy(meta, env.action_space)
+    p_rl_id = CrownV6HierarchicalRLPolicy(meta, env.action_space, weights=w_id)
+    p_rl_anc = CrownV6HierarchicalRLPolicy(meta, env.action_space, weights=w_anc)
+
+    obs, _ = env.reset()
+    for _ in range(12):
+        a_b = p_v6.get_action(obs)
+        a_i = p_rl_id.get_action(obs)
+        a_a = p_rl_anc.get_action(obs)
+        assert np.array_equal(a_b["continuous_action"], a_i["continuous_action"])
+        assert np.array_equal(a_b["continuous_action"], a_a["continuous_action"])
+        assert np.array_equal(a_b["discrete_action"], a_i["discrete_action"])
+        assert np.array_equal(a_b["discrete_action"], a_a["discrete_action"])
+        obs, _, _, _, _ = env.step(a_b)
+
+    # Verify SMDP _compute_ahu_calm_shield ignores floated empty zones released by Crown v6
+    obs_occ = np.asarray(obs, dtype=float).reshape(-1)
+    obs_occ[p_v6.comfort_now_index] = 1.0
+    z0 = int(p_v6.groups[0][0])
+    mid_k = 0.5 * (float(p_v6.comfort_band[0]) + float(p_v6.comfort_band[1]))
+    for zi in range(p_v6.n_zones):
+        obs_occ[p_v6.zone_obs[zi]] = mid_k
+    # Float zone z0 above comfort_band[1] as if released in afternoon
+    obs_occ[p_v6.zone_obs[z0]] = float(p_v6.comfort_band[1]) + 1.5
+    p_v6.model_error = np.full(p_v6.n_zones, 0.02)
+
+    # Without release flag, group 0 is blocked from relaxation
+    p_v6._occ_active_released[:] = False
+    m_unrel, _ = _compute_ahu_calm_shield(p_v6, obs_occ)
+    assert m_unrel[0] == 0.0
+
+    # With zone z0 marked provably empty & released by Crown v6, remaining occupied rooms in group 0 stay shielded & eligible
+    if p_v6.groups[0].size > 1:
+        p_v6._occ_active_released[z0] = True
+        m_rel, _ = _compute_ahu_calm_shield(p_v6, obs_occ)
+        assert m_rel[0] == 1.0
+
+    # Verify anomalous non-integer occupancy triggers fail-safe _occ_sense_dead
+    if p_v6.occupancy_index is not None:
+        bad_obs = obs_occ.copy()
+        bad_obs[p_v6.occupancy_index] = 3.35
+        p_v6._occ_sensed_step = -999
+        p_v6._ensure_occ_sensed(bad_obs)
+        assert p_v6._occ_sense_dead is True
+        assert not np.any(p_v6._occ_active_released)
