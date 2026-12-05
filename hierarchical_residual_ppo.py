@@ -53,9 +53,19 @@ try:
 except ImportError:  # pragma: no cover
     NextGenCrownV5Policy = None
 try:
-    from nextgen_crown_v6 import NextGenCrownV6Policy
+    from nextgen_crown_v6 import (
+        CrownV4_PlusModeStep,
+        CrownV4_PlusMultiPressure2,
+        CrownV4_PlusOccSense,
+        CrownV6_PlusMP2AndModeStep,
+        NextGenCrownV6Policy,
+    )
 except ImportError:  # pragma: no cover
     NextGenCrownV6Policy = None
+    CrownV4_PlusOccSense = None
+    CrownV4_PlusMultiPressure2 = None
+    CrownV4_PlusModeStep = None
+    CrownV6_PlusMP2AndModeStep = None
 
 BASE_POLICY_MAP = {
     "apex_v3": NextGenApexV3CleanBasePolicy,
@@ -66,6 +76,10 @@ if NextGenCrownV5Policy is not None:
     BASE_POLICY_MAP["crown_v5"] = NextGenCrownV5Policy
 if NextGenCrownV6Policy is not None:
     BASE_POLICY_MAP["crown_v6"] = NextGenCrownV6Policy
+    BASE_POLICY_MAP["v4_plus_occsense"] = CrownV4_PlusOccSense
+    BASE_POLICY_MAP["v4_plus_mp2"] = CrownV4_PlusMultiPressure2
+    BASE_POLICY_MAP["v4_plus_modestep"] = CrownV4_PlusModeStep
+    BASE_POLICY_MAP["crown_v6_full"] = CrownV6_PlusMP2AndModeStep
 
 # Entity-factored v3 physical dimensions (building-size agnostic)
 ZONE_FEAT_DIM = 10
@@ -476,13 +490,17 @@ class HierarchicalRLInferencePolicy(NextGenApexV3CleanBasePolicy):
 
 
 # ==============================================================================
-# PHASE-FACTORED SEMI-MDP OPTIONS (`smdp_options_v4` — 0 PyTorch Pure-NumPy)
+# PHASE-FACTORED SEMI-MDP OPTIONS (`smdp_options_v4` & `smdp_options_v5` — 0 PyTorch Pure-NumPy)
 # ==============================================================================
-O1_DIM = 10               # O1_PRECOND dimensionless physical + CtrlY context
-O2_DIM = 12               # O2_OCCUPIED (Morning & Peak) plant/margin + Markov _relax context
-O3_DIM = 10               # O3_EOD_COAST free-drift + tank surplus + margin context
+O1_DIM = 10               # v4: O1_PRECOND dimensionless physical + CtrlY context
+O2_DIM = 12               # v4: O2_OCCUPIED (Morning & Peak) plant/margin + Markov _relax context
+O3_DIM = 10               # v4: O3_EOD_COAST free-drift + tank surplus + margin context
+O1_V5_DIM = 14            # v5: + log_n_zones, log_c_tot, prev_day_occ_peak, noise_mad
+O2_V5_DIM = 16            # v5: + occ_ratio, v6_released_frac, noise_mad, morn_peak_sign
+O3_V5_DIM = 13            # v5: + occ_ratio, v6_released_frac, noise_mad
 SMDP_HID_DIM = 12         # Compact low-rank nonlinear residual bottleneck
-RELAX_PRIOR_LOGIT = -3.0  # sigmoid(-3.0) = 0.0474 (~0.0012 K near-zero anchor, 0 clipping!)
+RELAX_PRIOR_LOGIT = -3.0  # sigmoid(-3.0) = 0.0474; zero_anchor shifts output to 0.0 at mu_res=0
+GUARD_PRIOR_LOGIT = -3.0  # noise-adaptive comfort guard prior (zero_anchor = 0.0 at mu_res=0)
 
 
 def _ortho_np(rng: np.random.Generator, in_d: int, out_d: int, gain: float = 1.0) -> np.ndarray:
@@ -495,8 +513,8 @@ def _ortho_np(rng: np.random.Generator, in_d: int, out_d: int, gain: float = 1.0
     return (w * gain).astype(np.float32)
 
 
-def make_zero_init_smdp_weights(seed: int = 42) -> dict[str, Any]:
-    """Create a Zero-Init `smdp_options_v4` pure-NumPy weights dict (`< 6 KB`, bit-for-bit Crown v4 identity)."""
+def make_zero_init_smdp_weights(seed: int = 42, arch: str = "smdp_options_v4") -> dict[str, Any]:
+    """Create a Zero-Init `smdp_options_v4` or `smdp_options_v5` pure-NumPy dict (bit-for-bit Base identity)."""
     rng = np.random.default_rng(seed)
 
     def _r(arr: np.ndarray):
@@ -509,6 +527,20 @@ def make_zero_init_smdp_weights(seed: int = 42) -> dict[str, Any]:
             "w1": _r(_ortho_np(rng, in_d, SMDP_HID_DIM, gain=1.0)),
             "b1": np.zeros(SMDP_HID_DIM, dtype=np.float64).tolist(),
             "w2": np.zeros((SMDP_HID_DIM, out_d), dtype=np.float64).tolist(),
+        }
+
+    if arch == "smdp_options_v5":
+        return {
+            "arch": "smdp_options_v5",
+            "zero_init_identity": True,
+            "zero_anchor_relax": True,
+            "macro_steps": MACRO_STEPS,
+            "relax_prior": float(RELAX_PRIOR_LOGIT),
+            "guard_prior": float(GUARD_PRIOR_LOGIT),
+            "o1_day1": _head(O1_V5_DIM, 1),
+            "o1_lrn": _head(O1_V5_DIM, 1),
+            "o2": _head(O2_V5_DIM, 3),
+            "o3": _head(O3_V5_DIM, 3),
         }
 
     return {
@@ -565,15 +597,15 @@ def _compute_ahu_calm_shield(pol, obs_arr: np.ndarray) -> tuple[np.ndarray, floa
     return mask_a, calm_frac
 
 
-def compute_smdp_option_mask(pol, obs_arr: np.ndarray, opt_type: str) -> np.ndarray:
-    """Compute binary physical active mask for Option `o1` `(1,)`, `o2` `(2,)`, or `o3` `(2,)`."""
+def compute_smdp_option_mask(pol, obs_arr: np.ndarray, opt_type: str, include_guard: bool = False) -> np.ndarray:
+    """Compute binary physical active mask for Option `o1*`, `o2`, or `o3`."""
     outside_ahu = np.array([
         pol._temperature(obs_arr, i, "outside_air_temperature_sensor", 290.0)
         for i in pol.outside_obs
     ], dtype=np.float64)
     oat_c = (float(np.mean(outside_ahu)) - 273.15) if outside_ahu.size else _safe_float(getattr(pol, "_cur_oat_c", 15.0), 15.0)
 
-    if opt_type == "o1":
+    if opt_type in ("o1", "o1_day1", "o1_lrn"):
         y_started = getattr(pol, "_y_started", None)
         all_started = bool(y_started is not None and len(y_started) > 0 and np.all(y_started))
         is_wkday = bool(pol._is_confirmed_weekday(obs_arr)) if hasattr(pol, "_is_confirmed_weekday") else True
@@ -584,14 +616,21 @@ def compute_smdp_option_mask(pol, obs_arr: np.ndarray, opt_type: str) -> np.ndar
     recent_heat = (pol.step_count - getattr(pol, "last_heating_step", -999)) <= 6
     mask_a, _ = _compute_ahu_calm_shield(pol, obs_arr)
     relax_ok = 1.0 if float(np.sum(mask_a)) > 0.5 else 0.0
+    rel_z = getattr(pol, "_occ_active_released", None)
+    all_rel = rel_z is not None and len(rel_z) == int(pol.n_zones) and bool(np.all(rel_z))
+    guard_ok = 0.0 if (getattr(pol, "_cur_step_empty_relaxed", False) or all_rel) else 1.0
 
     if opt_type == "o2":
         tank_ok = 1.0 if (pump_dp > 0.05 or last_reheat > 10.0 or recent_heat or oat_c < 8.0) else 0.0
+        if include_guard:
+            return np.array([tank_ok, relax_ok, guard_ok], dtype=np.float32)
         return np.array([tank_ok, relax_ok], dtype=np.float32)
 
     tank_k, water_valid = pol._tank_observation(obs_arr)
     is_tank = getattr(pol, "_is_tank_boiler", None)
     eod_tank_ok = 1.0 if ((is_tank is True and water_valid and tank_k > 314.0) or pump_dp > 0.05 or recent_heat) else 0.0
+    if include_guard:
+        return np.array([eod_tank_ok, relax_ok, guard_ok], dtype=np.float32)
     return np.array([eod_tank_ok, relax_ok], dtype=np.float32)
 
 
@@ -601,13 +640,18 @@ def extract_smdp_option_context(
     opt_type: str,
     prev_oat_c: float | None,
     dt_hours: float = 1.0,
+    arch: str = "smdp_options_v4",
+    prev_day_occ_peak: float = 0.0,
+    cur_occ_peak: float = 0.0,
 ) -> tuple[np.ndarray, float]:
-    """Extract dimensionless, Markov-sufficient physical context for SMDP Option `o1`, `o2`, or `o3`."""
+    """Extract dimensionless, Markov-sufficient physical + POMDP context for SMDP Options (`v4` or `v5`)."""
     zt = pol._zone_temperatures(obs_arr)
     if zt.size == 0:
         zt = np.full(max(int(pol.n_zones), 1), 294.0, dtype=np.float64)
     cb_lo, cb_hi = float(pol.comfort_band[0]), float(pol.comfort_band[1])
     n_ahus = max(int(pol.num_ahus), 1)
+    n_zones = max(int(pol.n_zones), 1)
+    is_v5 = str(arch) == "smdp_options_v5"
 
     outside_ahu = np.array([
         pol._temperature(obs_arr, i, "outside_air_temperature_sensor", 290.0)
@@ -631,7 +675,17 @@ def extract_smdp_option_context(
     tou_norm = ((_TOU_ELEC[hr_idx] - 16.0) / 4.0) if is_wkday else 0.0
     carb_norm = (_CARBON_HR[hr_idx] - 87.8) / 17.0
 
-    if opt_type == "o1":
+    # Shared POMDP belief & thermal noise features inspired by Crown v6 / nmindui
+    noise_mad_norm = _safe_float(getattr(pol, "_cur_noise_mad", 0.05), 0.05) * 10.0
+    occ_raw = _safe_float(obs_arr[pol.occupancy_index], 0.0) if pol.occupancy_index is not None else 0.0
+    peak_ref = max(float(cur_occ_peak), float(getattr(pol, "_occ_peak", 0.0)), float(prev_day_occ_peak), 1.0)
+    occ_ratio = float(np.clip(max(occ_raw, 0.0) / peak_ref, 0.0, 1.5))
+    rel_z = getattr(pol, "_occ_active_released", None)
+    has_rel = rel_z is not None and len(rel_z) == zt.size
+    v6_released_frac = float(np.mean(rel_z)) if has_rel else 0.0
+    zt_occ = zt[~rel_z] if (has_rel and bool(np.any(~rel_z))) else zt
+
+    if opt_type in ("o1", "o1_day1", "o1_lrn"):
         gap_cold = np.maximum(cb_lo - zt, 0.0)
         gap_warm = np.maximum(zt - cb_hi, 0.0)
         gap_mean = float(np.mean(gap_cold)) / 5.0
@@ -640,7 +694,7 @@ def extract_smdp_option_context(
         mass_lag = float(np.mean(slow_t - zt)) / 3.0
 
         dow = _decode_dow(pol, obs_arr)
-        post_wknd_sign = 1.0 if dow == 0 else -1.0  # +1 Monday (post-63h weekend cold soak), -1 Tue-Fri (7h weeknight)
+        post_wknd_sign = 1.0 if dow == 0 else -1.0
 
         n_heat_arr = getattr(pol, "_n_heat", None)
         y_min_h = max(1, int(pol.parameters.get("y_min_heat", 8))) if hasattr(pol, "parameters") else 8
@@ -666,7 +720,7 @@ def extract_smdp_option_context(
                 except Exception:
                     pass
         lead_req_norm = max(fb_max, lrn_max) / 3.5
-        raw = np.array([
+        base10 = [
             (oat_c - 5.0) / 15.0,
             d_oat / 3.0,
             gap_mean,
@@ -677,16 +731,24 @@ def extract_smdp_option_context(
             post_wknd_sign,
             ctrly_prog,
             post_wknd_sign * gap_mean,
-        ], dtype=np.float32)
+        ]
+        if is_v5:
+            z_area = np.asarray(getattr(pol, "zone_area", np.full(n_zones, 50.0)), dtype=np.float64)
+            c_tot_mj = float(np.sum(3800.0 * z_area + 21000.0 * np.sqrt(np.maximum(z_area, 1.0)))) / 1e6
+            base10.extend([
+                math.log1p(float(n_zones)) / 4.5,
+                (math.log1p(max(c_tot_mj, 0.0)) - 2.0) / 2.0,
+                math.log1p(max(float(prev_day_occ_peak), 0.0)) / 5.0,
+                noise_mad_norm,
+            ])
+        raw = np.array(base10, dtype=np.float32)
     elif opt_type == "o2":
         pump_dp = _safe_float(getattr(pol, "_last_pump_dp", 0.0), 0.0)
         err_arr = np.where(np.isfinite(pol.model_error), np.maximum(pol.model_error, 0.0), 0.05)
         _, calm_frac = _compute_ahu_calm_shield(pol, obs_arr)
         relax_arr = getattr(pol, "_relax", None)
         relax_mean = float(np.mean(relax_arr)) / 0.04 if (relax_arr is not None and len(relax_arr) > 0) else 0.0
-        rel_z = getattr(pol, "_occ_active_released", None)
-        zt_occ = zt[~rel_z] if (rel_z is not None and len(rel_z) == zt.size and bool(np.any(~rel_z))) else zt
-        raw = np.array([
+        base12 = [
             (oat_c - 15.0) / 15.0,
             d_oat / 3.0,
             tou_norm,
@@ -699,7 +761,11 @@ def extract_smdp_option_context(
             calm_frac,
             float(np.mean(err_arr)) * 10.0,
             relax_mean,
-        ], dtype=np.float32)
+        ]
+        if is_v5:
+            morn_peak_sign = -1.0 if hr < 12.0 else 1.0
+            base12.extend([occ_ratio, v6_released_frac, noise_mad_norm, morn_peak_sign])
+        raw = np.array(base12, dtype=np.float32)
     else:
         outside_z = outside_ahu[pol.zone_ahu] if outside_ahu.size >= n_ahus else np.full(zt.size, oat_k)
         ref_obs = getattr(pol, "reference_observer", pol)
@@ -711,10 +777,7 @@ def extract_smdp_option_context(
             free = np.zeros_like(zt)
         _, calm_frac = _compute_ahu_calm_shield(pol, obs_arr)
         tank_surplus = ((tank_k - 315.0) / 25.0) if (is_tank is True and water_valid) else 0.0
-        occ_raw = _safe_float(obs_arr[pol.occupancy_index], 0.0) if pol.occupancy_index is not None else 0.0
-        rel_z = getattr(pol, "_occ_active_released", None)
-        zt_occ = zt[~rel_z] if (rel_z is not None and len(rel_z) == zt.size and bool(np.any(~rel_z))) else zt
-        raw = np.array([
+        base10 = [
             (oat_c - 15.0) / 15.0,
             float(np.mean(free)) / 0.5,
             float(np.min(free)) / 0.5,
@@ -725,22 +788,28 @@ def extract_smdp_option_context(
             tank_surplus,
             tou_norm,
             math.log1p(max(occ_raw, 0.0)) / 5.0,
-        ], dtype=np.float32)
+        ]
+        if is_v5:
+            base10.extend([occ_ratio, v6_released_frac, noise_mad_norm])
+        raw = np.array(base10, dtype=np.float32)
 
     x_clean = np.clip(np.nan_to_num(raw, nan=0.0, posinf=4.0, neginf=-4.0), -4.0, 4.0).astype(np.float32)
     return x_clean, oat_c
 
 
 class SMDPOptionNumpyActor:
-    """Pure-NumPy 3-Option Semi-MDP Actor (`smdp_options_v4`, 0 PyTorch, exact bijective pushforwards)."""
+    """Pure-NumPy 3/4-Option Semi-MDP Actor (`smdp_options_v4` & `smdp_options_v5`, 0 PyTorch)."""
 
     def __init__(self, weights: dict[str, Any]):
         self.arch = str(weights.get("arch", "smdp_options_v4"))
+        self.is_v5 = self.arch == "smdp_options_v5"
         self.zero_init_identity = bool(weights.get("zero_init_identity", False))
         self.zero_anchor_relax = bool(weights.get("zero_anchor_relax", False))
         self.relax_prior = float(weights.get("relax_prior", RELAX_PRIOR_LOGIT))
+        self.guard_prior = float(weights.get("guard_prior", GUARD_PRIOR_LOGIT))
+        head_keys = ("o1_day1", "o1_lrn", "o2", "o3") if self.is_v5 else ("o1", "o2", "o3")
         self.heads: dict[str, dict[str, np.ndarray]] = {}
-        for k in ("o1", "o2", "o3"):
+        for k in head_keys:
             hw = weights[k]
             self.heads[k] = {
                 "w_lin": np.asarray(hw["w_lin"], dtype=np.float32),
@@ -755,27 +824,41 @@ class SMDPOptionNumpyActor:
         xv = np.asarray(x, dtype=np.float32).reshape(-1)
         raw = xv @ h["w_lin"] + h["b_out"] + np.tanh(xv @ h["w1"] + h["b1"]) @ h["w2"]
         mu_res = 3.5 * np.tanh(raw / 3.5)
-        if opt_type == "o1":
+        if opt_type in ("o1", "o1_day1", "o1_lrn"):
             return mu_res.astype(np.float32)
+        if mu_res.size >= 3:
+            return np.array([
+                mu_res[0],
+                self.relax_prior + mu_res[1],
+                self.guard_prior + mu_res[2],
+            ], dtype=np.float32)
         return np.array([mu_res[0], self.relax_prior + mu_res[1]], dtype=np.float32)
 
     @staticmethod
+    def _zero_anchored_sigmoid(logit: float, prior: float, zero_anchor: bool) -> float:
+        sig = 1.0 / (1.0 + math.exp(-float(np.clip(logit, -15.0, 15.0))))
+        if not zero_anchor:
+            return sig
+        s0 = 1.0 / (1.0 + math.exp(-float(np.clip(prior, -15.0, 15.0))))
+        return max(0.0, (sig - s0) / max(1.0 - s0, 1e-8))
+
+    @classmethod
     def squash_latent_with_prior(
+        cls,
         opt_type: str,
         u: np.ndarray,
         relax_prior: float = RELAX_PRIOR_LOGIT,
         zero_anchor_relax: bool = False,
+        guard_prior: float = GUARD_PRIOR_LOGIT,
     ) -> np.ndarray:
         uv = np.asarray(u, dtype=np.float32).reshape(-1)
-        if opt_type == "o1":
+        if opt_type in ("o1", "o1_day1", "o1_lrn"):
             return np.array([math.tanh(float(np.clip(uv[0], -8.0, 8.0)))], dtype=np.float32)
         a0 = math.tanh(float(np.clip(uv[0], -8.0, 8.0)))
-        raw_sig = 1.0 / (1.0 + math.exp(-float(np.clip(uv[1], -15.0, 15.0))))
-        if zero_anchor_relax:
-            s0 = 1.0 / (1.0 + math.exp(-float(np.clip(relax_prior, -15.0, 15.0))))
-            a1 = max(0.0, (raw_sig - s0) / max(1.0 - s0, 1e-8))
-        else:
-            a1 = raw_sig
+        a1 = cls._zero_anchored_sigmoid(float(uv[1]), relax_prior, zero_anchor_relax)
+        if uv.size >= 3:
+            a2 = cls._zero_anchored_sigmoid(float(uv[2]), guard_prior, True)
+            return np.array([a0, a1, a2], dtype=np.float32)
         return np.array([a0, a1], dtype=np.float32)
 
     def squash_latent(self, opt_type: str, u: np.ndarray) -> np.ndarray:
@@ -784,6 +867,7 @@ class SMDPOptionNumpyActor:
             u,
             relax_prior=self.relax_prior,
             zero_anchor_relax=self.zero_anchor_relax,
+            guard_prior=self.guard_prior,
         )
 
     def sample_or_act(
@@ -832,8 +916,13 @@ class SMDPOptionRuntime:
         self.logical_opt = "PASSIVE"
         self.cur_pa = np.zeros(2, dtype=np.float32)
         self.cur_rel = 0.0
+        self.cur_guard = 0.0
         self.eod_settle_rem = 0
         self.hr0_offset: float | None = None
+        self.cur_day_idx = -1
+        self.cur_day_occ_peak = 0.0
+        self.prev_day_occ_peak = 0.0
+        self.occ_peak_seen = 0.0
         self.prev_ctx_oat: float | None = None
         self.last_ctx_step = 0
         self.open_event: dict[str, Any] | None = None
@@ -846,9 +935,17 @@ class SMDPOptionRuntime:
             self.open_event = None
 
     def step_before_action(self, pol, obs_arr: np.ndarray, st: int = 0):
-        n_ahus = max(int(pol.num_ahus), 1)
+        # Synchronize v6 Thermal OccSense belief state before RL observes context/masks
         if hasattr(pol, "_ensure_occ_sensed"):
             pol._ensure_occ_sensed(obs_arr)
+
+        n_ahus = max(int(pol.num_ahus), 1)
+        if pol.occupancy_index is not None and pol.occupancy_index < obs_arr.size:
+            occ_now = _safe_float(obs_arr[pol.occupancy_index], 0.0)
+            if occ_now > 0.0:
+                self.occ_peak_seen = max(self.occ_peak_seen, occ_now)
+                self.cur_day_occ_peak = max(self.cur_day_occ_peak, occ_now)
+
         if self.actor is None or (self.deterministic and self.actor.zero_init_identity):
             _apply_policy_macro_action(pol, np.zeros(2, dtype=np.float32), np.zeros(n_ahus, dtype=np.float32), self.base_key)
             return
@@ -862,6 +959,12 @@ class SMDPOptionRuntime:
             self.hr0_offset = (hr - float(st) / 12.0) % 24.0
         abs_hours = self.hr0_offset + float(st) / 12.0
         cal_day = int(math.floor((abs_hours + 1e-6) / 24.0))
+        if self.cur_day_idx < 0:
+            self.cur_day_idx = cal_day
+        elif cal_day != self.cur_day_idx:
+            self.prev_day_occ_peak = self.cur_day_occ_peak
+            self.cur_day_occ_peak = 0.0
+            self.cur_day_idx = cal_day
         day_end_st = int(round(((cal_day + 1) * 24.0 - self.hr0_offset) * 12.0))
         rem_open = (pol.start_hour - hr) % 24.0
         elapsed = (hr - pol.start_hour) % 24.0
@@ -890,7 +993,7 @@ class SMDPOptionRuntime:
         else:
             if empty_rel:
                 self.eod_settle_rem = 0
-                if self.open_event is not None and self.open_event["opt_type"] == "o1":
+                if self.open_event is not None and self.open_event["opt_type"].startswith("o1"):
                     self.open_event["mask"][:] = 0.0
                 target_logical = "PASSIVE"
                 sub_stage = "P8_EMPTY"
@@ -900,7 +1003,7 @@ class SMDPOptionRuntime:
                 sub_stage = "O3_SETTLE"
             elif is_wkday and (0.0 < rem_open <= 4.10):
                 if rem_open <= 1.0 + 1e-3 and pol.comfort_soon_index is not None and not soon:
-                    if self.open_event is not None and self.open_event["opt_type"] == "o1":
+                    if self.open_event is not None and self.open_event["opt_type"].startswith("o1"):
                         self.open_event["mask"][:] = 0.0
                     target_logical = "PASSIVE"
                     sub_stage = "P8_EMPTY"
@@ -913,33 +1016,52 @@ class SMDPOptionRuntime:
             self.logical_opt = target_logical
             self.cur_pa = np.zeros(2, dtype=np.float32)
             self.cur_rel = 0.0
+            self.cur_guard = 0.0
 
             if sub_stage in ("O1_ACTIVE", "O2_ACTIVE", "O3_ACTIVE"):
-                opt_key = "o1" if target_logical == "O1" else ("o2" if target_logical.startswith("O2") else "o3")
+                is_mon = _decode_dow(pol, obs_arr) == 0
+                if target_logical == "O1":
+                    if self.actor.is_v5:
+                        n_heat_arr = getattr(pol, "_n_heat", None)
+                        y_min_h = max(1, int(pol.parameters.get("y_min_heat", 8))) if hasattr(pol, "parameters") else 8
+                        ctrly_rdy = bool(n_heat_arr is not None and len(n_heat_arr) > 0 and np.any(n_heat_arr >= y_min_h))
+                        opt_key = "o1_day1" if (is_mon or not ctrly_rdy) else "o1_lrn"
+                    else:
+                        opt_key = "o1"
+                    ptag = "O1_PRECOND_DAY1" if is_mon else "O1_PRECOND_LRN"
+                elif target_logical.startswith("O2"):
+                    opt_key = "o2"
+                    ptag = "O2_OCC_MORN" if target_logical == "O2_MORN" else "O2_OCC_PEAK"
+                else:
+                    opt_key = "o3"
+                    ptag = "O3_EOD_COAST"
+
                 dt_h = max((st - self.last_ctx_step) / 12.0, 1.0 / 12.0)
                 x_ctx, self.prev_ctx_oat = extract_smdp_option_context(
-                    pol, obs_arr, opt_key, self.prev_ctx_oat, dt_hours=dt_h
+                    pol,
+                    obs_arr,
+                    opt_key,
+                    self.prev_ctx_oat,
+                    dt_hours=dt_h,
+                    arch=self.actor.arch,
+                    prev_day_occ_peak=self.prev_day_occ_peak,
+                    cur_occ_peak=self.occ_peak_seen,
                 )
                 self.last_ctx_step = st
-                mask = compute_smdp_option_mask(pol, obs_arr, opt_key)
+                mask = compute_smdp_option_mask(pol, obs_arr, opt_key, include_guard=self.actor.is_v5)
                 s_vec = self.std_map.get(opt_key)
                 act, u_lat, mu_lat = self.actor.sample_or_act(
                     opt_key, x_ctx, deterministic=self.deterministic, std_vec=s_vec, rng=self.rng
                 )
 
-                if opt_key == "o1":
+                if opt_key.startswith("o1"):
                     self.cur_pa = np.array([float(act[0] * mask[0]), 0.0], dtype=np.float32)
                     self.cur_rel = 0.0
-                    is_mon = _decode_dow(pol, obs_arr) == 0
-                    ptag = "O1_PRECOND_DAY1" if is_mon else "O1_PRECOND_LRN"
-                elif opt_key == "o2":
-                    self.cur_pa = np.array([0.0, float(act[0] * mask[0])], dtype=np.float32)
-                    self.cur_rel = float(act[1] * mask[1])
-                    ptag = "O2_OCC_MORN" if target_logical == "O2_MORN" else "O2_OCC_PEAK"
+                    self.cur_guard = 0.0
                 else:
                     self.cur_pa = np.array([0.0, float(act[0] * mask[0])], dtype=np.float32)
                     self.cur_rel = float(act[1] * mask[1])
-                    ptag = "O3_EOD_COAST"
+                    self.cur_guard = float(act[2] * mask[2]) if (act.size >= 3 and mask.size >= 3) else 0.0
 
                 if self.record_events:
                     self.open_event = {
@@ -949,6 +1071,7 @@ class SMDPOptionRuntime:
                         "t_end": int(st) + 1,
                         "day_idx": int(cal_day),
                         "day_end_st": int(day_end_st),
+                        "scenario_climate": "",
                         "x": x_ctx,
                         "u": u_lat,
                         "act": act * mask,
@@ -960,6 +1083,7 @@ class SMDPOptionRuntime:
         if sub_stage in ("O1_SETTLE", "O3_SETTLE", "PASSIVE", "P8_EMPTY"):
             pa_use = np.zeros(2, dtype=np.float32)
             aa_use = np.zeros(n_ahus, dtype=np.float32)
+            aa_guard_use = np.zeros(n_ahus, dtype=np.float32)
         else:
             pa_use = self.cur_pa
             if self.cur_rel > 1e-6 and mode and not empty_rel:
@@ -967,8 +1091,20 @@ class SMDPOptionRuntime:
                 aa_use = (self.cur_rel * ma_step).astype(np.float32)
             else:
                 aa_use = np.zeros(n_ahus, dtype=np.float32)
+            if self.cur_guard > 1e-6 and mode and not empty_rel:
+                rel_z = getattr(pol, "_occ_active_released", None)
+                has_rel = rel_z is not None and len(rel_z) == int(pol.n_zones)
+                mg = np.ones(n_ahus, dtype=np.float32)
+                if has_rel:
+                    for ak in range(n_ahus):
+                        grp = pol.groups[ak] if ak < len(pol.groups) else np.empty(0, dtype=int)
+                        if grp.size == 0 or bool(np.all(rel_z[grp])):
+                            mg[ak] = 0.0
+                aa_guard_use = (self.cur_guard * mg).astype(np.float32)
+            else:
+                aa_guard_use = np.zeros(n_ahus, dtype=np.float32)
 
-        _apply_policy_macro_action(pol, pa_use, aa_use, self.base_key)
+        _apply_policy_macro_action(pol, pa_use, aa_use, self.base_key, aa_guard=aa_guard_use)
 
     def finalize(self, total_steps: int) -> list[dict[str, Any]]:
         self._close_open_event(total_steps)
@@ -994,7 +1130,11 @@ if NextGenCrownV4Policy is not None:
         ):
             w = weights if weights is not None else self.WEIGHTS_DICT
             self._arch = str(w.get("arch", "smdp_options_v4")) if isinstance(w, dict) else "none"
-            self._smdp_actor = SMDPOptionNumpyActor(w) if (isinstance(w, dict) and self._arch == "smdp_options_v4") else None
+            self._smdp_actor = (
+                SMDPOptionNumpyActor(w)
+                if (isinstance(w, dict) and self._arch in ("smdp_options_v4", "smdp_options_v5"))
+                else None
+            )
             self._smdp_runtime = (
                 SMDPOptionRuntime(self._smdp_actor, base_key=self.BASE_POLICY_KEY, deterministic=True)
                 if self._smdp_actor is not None
@@ -1070,8 +1210,10 @@ else:  # pragma: no cover
     NextGenCrownV6PPOCandidate = None
 
 
-def _apply_policy_macro_action(pol, pa: np.ndarray, aa: np.ndarray, base_key: str):
-    if base_key in ("crown_v4", "crown_v5", "crown_v6") and hasattr(pol, "rl_ahu_relax_k"):
+def _apply_policy_macro_action(pol, pa: np.ndarray, aa: np.ndarray, base_key: str, aa_guard: np.ndarray | None = None):
+    if hasattr(pol, "rl_comfort_guard_k"):
+        pol.set_rl_macro_action(pa, ahu_band_actions=None, ahu_relax_actions=aa, ahu_guard_actions=aa_guard)
+    elif base_key in ("crown_v4", "crown_v5", "crown_v6", "v4_plus_occsense", "v4_plus_mp2", "v4_plus_modestep", "crown_v6_full") and hasattr(pol, "rl_ahu_relax_k"):
         pol.set_rl_macro_action(pa, ahu_band_actions=None, ahu_relax_actions=aa)
     else:
         pol.set_rl_macro_action(pa, aa)
@@ -1523,7 +1665,7 @@ def _eval_val_snapshots_worker(args):
     base_cls = BASE_POLICY_MAP.get(str(base_key), NextGenCrownV4Policy or NextGenApexV3CleanBasePolicy)
     pol = base_cls(bldg_meta, aspec)
 
-    is_smdp = isinstance(weights_np, dict) and weights_np.get("arch") == "smdp_options_v4"
+    is_smdp = isinstance(weights_np, dict) and weights_np.get("arch") in ("smdp_options_v4", "smdp_options_v5")
     smdp_actor = SMDPOptionNumpyActor(weights_np) if is_smdp else None
     legacy_actor = EntityFactoredNumpyActor(weights_np) if (weights_np is not None and not is_smdp) else None
 
@@ -1583,7 +1725,7 @@ def _eval_val_snapshots_worker(args):
         b_seed = 88000 + snap["step"]
         h_use = int(snap["horizon"])
         res_pair = {}
-        first_act = (0.0, 0.0, 0.0)
+        first_act = (0.0, 0.0, 0.0, 0.0)
         for tag, use_rl in (("base", False), ("rl", True)):
             random.setstate(snap["py_rng"])
             np.random.set_state(snap["np_rng"])
@@ -1610,9 +1752,16 @@ def _eval_val_snapshots_worker(args):
                         pre_h = float(getattr(pol_b, "rl_precond_delta_h", 0.0))
                         tnk_k = float(getattr(pol_b, "rl_tank_bias_k", 0.0))
                         rel_u = float(np.mean(getattr(pol_b, "rl_ahu_relax_k", np.zeros(1))))
-                        first_act = (pre_h, tnk_k, rel_u)
+                        grd_u = float(np.mean(getattr(pol_b, "rl_comfort_guard_k", np.zeros(1))))
+                        first_act = (pre_h, tnk_k, rel_u, grd_u)
                     elif rt_b.logical_opt != expected_log_opt:
-                        _apply_policy_macro_action(pol_b, np.zeros(2, np.float32), np.zeros(n_ahus_b, np.float32), str(base_key))
+                        _apply_policy_macro_action(
+                            pol_b,
+                            np.zeros(2, np.float32),
+                            np.zeros(n_ahus_b, np.float32),
+                            str(base_key),
+                            aa_guard=np.zeros(n_ahus_b, np.float32),
+                        )
                 elif use_rl and legacy_actor is not None:
                     if k % max(1, int(macro_steps)) == 0:
                         st_b, prev_oat_b = extract_entity_macro_state(pol_b, obs_b, prev_oat_b, macro_steps=macro_steps)
@@ -1625,10 +1774,17 @@ def _eval_val_snapshots_worker(args):
                                 float(getattr(pol_b, "rl_precond_delta_h", 0.0)),
                                 float(getattr(pol_b, "rl_tank_bias_k", 0.0)),
                                 float(np.mean(aa_eff)),
+                                0.0,
                             )
                 else:
                     n_ahus = max(pol_b.num_ahus, 1)
-                    _apply_policy_macro_action(pol_b, np.zeros(2, np.float32), np.zeros(n_ahus, np.float32), str(base_key))
+                    _apply_policy_macro_action(
+                        pol_b,
+                        np.zeros(2, np.float32),
+                        np.zeros(n_ahus, np.float32),
+                        str(base_key),
+                        aa_guard=np.zeros(n_ahus, np.float32),
+                    )
                 act_b = pol_b.get_action(obs_b)
                 obs_b, r_b, _, _, _ = env_b.step(act_b)
                 obs_b = np.asarray(obs_b, dtype=float).reshape(-1)
@@ -1647,6 +1803,7 @@ def _eval_val_snapshots_worker(args):
             "precond_h": round(first_act[0], 4),
             "tank_bias_K": round(first_act[1], 4),
             "ahu_relax": round(first_act[2], 4),
+            "guard_u": round(first_act[3], 4),
             "base_opt_r": round(res_pair["base"][0], 5),
             "rl_opt_r": round(res_pair["rl"][0], 5),
             "delta_r": round(res_pair["rl"][0] - res_pair["base"][0], 5),
@@ -1904,8 +2061,8 @@ def _fit_warmstart_actor(model, warm_samples: list[dict[str, Any]], device, epoc
     return last_loss
 
 
-def _build_smdp_torch_policy_cls():
-    """Lazily define PyTorch `SMDPOptionTorchPolicy` (`544` params) so inference stays 0-torch."""
+def _build_smdp_torch_policy_cls(arch: str = "smdp_options_v5"):
+    """Lazily define PyTorch `SMDPOptionTorchPolicy` (`v4` or `v5`) so inference stays 0-torch."""
     import torch
     import torch.nn as nn
 
@@ -1946,36 +2103,52 @@ def _build_smdp_torch_policy_cls():
                 "w2": _r(self.w2.detach().cpu().numpy()),
             }
 
+    default_arch = str(arch)
+
     class SMDPOptionTorchPolicy(nn.Module):
-        def __init__(self, seed: int = 42, relax_prior: float = RELAX_PRIOR_LOGIT):
+        def __init__(
+            self,
+            seed: int = 42,
+            arch: str = default_arch,
+            relax_prior: float = RELAX_PRIOR_LOGIT,
+            guard_prior: float = GUARD_PRIOR_LOGIT,
+        ):
             super().__init__()
-            init_w = make_zero_init_smdp_weights(seed=seed)
+            self.arch = str(arch)
+            self.is_v5 = self.arch == "smdp_options_v5"
+            init_w = make_zero_init_smdp_weights(seed=seed, arch=self.arch)
             self.relax_prior = float(relax_prior)
-            self.heads = nn.ModuleDict({
-                "o1": _OptionHead(init_w["o1"]),
-                "o2": _OptionHead(init_w["o2"]),
-                "o3": _OptionHead(init_w["o3"]),
-            })
+            self.guard_prior = float(guard_prior)
+            head_keys = ("o1_day1", "o1_lrn", "o2", "o3") if self.is_v5 else ("o1", "o2", "o3")
+            self.heads = nn.ModuleDict({k: _OptionHead(init_w[k]) for k in head_keys})
 
         def forward_latent(self, opt_type: str, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
             """Return `(mu_latent, mu_residual)` matching `SMDPOptionNumpyActor.latent_mean` to `< 1e-6`."""
             mu_res = self.heads[opt_type].forward_res(x)
-            if opt_type == "o1":
+            if opt_type in ("o1", "o1_day1", "o1_lrn"):
                 return mu_res, mu_res
-            mu_lat = torch.stack([mu_res[:, 0], self.relax_prior + mu_res[:, 1]], dim=-1)
+            if mu_res.shape[1] >= 3:
+                mu_lat = torch.stack(
+                    [mu_res[:, 0], self.relax_prior + mu_res[:, 1], self.guard_prior + mu_res[:, 2]],
+                    dim=-1,
+                )
+            else:
+                mu_lat = torch.stack([mu_res[:, 0], self.relax_prior + mu_res[:, 1]], dim=-1)
             return mu_lat, mu_res
 
         def export_numpy(self, zero_init_identity: bool = False) -> dict[str, Any]:
-            return {
-                "arch": "smdp_options_v4",
+            out: dict[str, Any] = {
+                "arch": self.arch,
                 "zero_init_identity": bool(zero_init_identity),
                 "zero_anchor_relax": True,
                 "macro_steps": MACRO_STEPS,
                 "relax_prior": float(self.relax_prior),
-                "o1": self.heads["o1"].export_dict(),
-                "o2": self.heads["o2"].export_dict(),
-                "o3": self.heads["o3"].export_dict(),
             }
+            if self.is_v5:
+                out["guard_prior"] = float(self.guard_prior)
+            for k in self.heads.keys():
+                out[k] = self.heads[k].export_dict()
+            return out
 
     return SMDPOptionTorchPolicy
 
@@ -2022,15 +2195,16 @@ def compute_telescoping_smdp_returns(
     return out_evs, passive_dr, passive_dcmf
 
 
-def _phys_action_summary(opt_type: str, act_vec: np.ndarray) -> tuple[float, float, float]:
-    """Convert unit SMDP option actions into physical `(precond_h, tank_K, relax_u)`."""
+def _phys_action_summary(opt_type: str, act_vec: np.ndarray) -> tuple[float, float, float, float]:
+    """Convert unit SMDP option actions into physical `(precond_h, tank_K, relax_u, guard_u)`."""
     av = np.asarray(act_vec, dtype=np.float64).reshape(-1)
-    if opt_type == "o1":
+    if str(opt_type).startswith("o1"):
         a0 = float(av[0])
-        return (a0 * (1.0 if a0 >= 0.0 else 0.35), 0.0, 0.0)
+        return (a0 * (1.0 if a0 >= 0.0 else 0.35), 0.0, 0.0, 0.0)
     a_t = float(av[0])
     a_r = float(av[1]) if av.size > 1 else 0.0
-    return (0.0, a_t * (10.0 if a_t >= 0.0 else 6.0), a_r)
+    a_g = float(av[2]) if av.size > 2 else 0.0
+    return (0.0, a_t * (10.0 if a_t >= 0.0 else 6.0), a_r, a_g)
 
 
 def train_smdp_options(
@@ -2052,8 +2226,16 @@ def train_smdp_options(
     seed: int = 42,
     out_weights: Path | None = None,
     base_policy: str = "crown_v6",
-) -> tuple[float, float]:
-    """Train Phase-Factored SMDP Options (`smdp_options_v4`) via Paired Control-Variate GePPO + KL Anchor."""
+    arch: str = "smdp_options_v5",
+    zero_baseline: bool = True,
+    climate_balance: bool = True,
+    cosine_lr: bool = True,
+    val_every: int | None = None,
+    precomputed_val_base: dict[str, dict[str, Any]] | None = None,
+    precomputed_trn_base: dict[str, dict[str, Any]] | None = None,
+    return_details: bool = False,
+) -> Any:
+    """Train Phase-Factored SMDP Options (`smdp_options_v4`/`v5`) via Zero-Baseline GePPO + KL Anchor."""
     import csv
     import torch
     import torch.nn as nn
@@ -2064,12 +2246,14 @@ def train_smdp_options(
         train_steps = min(int(n_steps), 1080)
     else:
         train_steps = int(train_steps)
+    arch = str(arch)
+    is_v5 = arch == "smdp_options_v5"
 
     torch.manual_seed(seed)
     np.random.seed(seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    SMDPOptionTorchPolicy = _build_smdp_torch_policy_cls()
+    SMDPOptionTorchPolicy = _build_smdp_torch_policy_cls(arch=arch)
     all_scens = sorted([p.parent for p in (data_root / "smart_buildings" / "training_scenarios").rglob("config.gin")])
     train_scens, val_scens = _select_train_val_scenarios(all_scens, split_mode=split_mode, fold_id=fold_id)
     base_key = str(base_policy)
@@ -2090,48 +2274,79 @@ def train_smdp_options(
         with log_path.open("a", encoding="utf-8") as fh:
             fh.write(msg + "\n")
 
-    model = SMDPOptionTorchPolicy(seed=seed).to(device)
+    model = SMDPOptionTorchPolicy(seed=seed, arch=arch).to(device)
+    head_keys = tuple(model.heads.keys())
     n_params = sum(p.numel() for p in model.parameters())
     _log(
-        f"Phase-Factored SMDP Options v4 (Base={base_cls.name}, params={n_params}) | device={device} "
+        f"Phase-Factored SMDP ({arch} | Base={base_cls.name}, params={n_params}) | device={device} "
         f"| split={split_mode}(f{fold_id}) | train={len(train_scens)} scens ({train_steps}s) "
-        f"| val={len(val_scens)} scens ({n_steps}s) | lr={lr:.4g} | replay={replay_window}"
+        f"| val={len(val_scens)} scens ({n_steps}s) | lr={lr:.4g} | zero_base={zero_baseline} "
+        f"| clim_bal={climate_balance} | cosine_lr={cosine_lr}"
     )
 
     mp_method = "fork" if os.name != "nt" else "spawn"
     ctx = multiprocessing.get_context(mp_method)
 
-    # Save strict Zero-Init identity weights initially (0.000000 bit-for-bit Crown v4 parity)
+    # Save strict Zero-Init identity weights initially (0.000000 bit-for-bit Base parity)
     best_weights = model.export_numpy(zero_init_identity=True)
     out_weights.write_text(json.dumps(best_weights, separators=(",", ":")), encoding="utf-8")
 
+    def _scen_label(p: Path) -> str:
+        return f"{p.parts[-2]}/{p.parts[-1]}"
+
     # --- Step 0a: Exact Deterministic Base Reference on Unseen Validation Buildings ---
     t0 = time.time()
-    with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
-        val_base_tasks = [
-            (str(s), str(repo_dir), str(data_root), None, None, int(n_steps), True, 0, base_key)
-            for s in val_scens
-        ]
-        val_base_res = list(ex.map(_smdp_rollout_worker, val_base_tasks))
+    val_needed = [s for s in val_scens if not (precomputed_val_base and _scen_label(s) in precomputed_val_base)]
+    base_val_map: dict[str, dict[str, Any]] = {}
+    if precomputed_val_base:
+        for s in val_scens:
+            lb = _scen_label(s)
+            if lb in precomputed_val_base:
+                base_val_map[lb] = precomputed_val_base[lb]
+    if val_needed:
+        with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
+            val_base_tasks = [
+                (str(s), str(repo_dir), str(data_root), None, None, int(n_steps), True, 0, base_key)
+                for s in val_needed
+            ]
+            for r in ex.map(_smdp_rollout_worker, val_base_tasks):
+                base_val_map[r["scenario"]] = r
+    val_base_res = [base_val_map[_scen_label(s)] for s in val_scens]
     base_val = float(np.mean([r["total_r"] for r in val_base_res]))
     best_val = base_val
-    base_val_map = {r["scenario"]: r for r in val_base_res}
-    _log(f"[Iter 00a | VAL BASE {base_cls.name}] val_mean_{n_steps} = {base_val:.4f} ({time.time()-t0:.1f}s)")
+    latest_val = base_val
+    best_iter = 0
+    best_summary: dict[str, Any] = {
+        "wins": 0, "losses": 0, "worst_d": 0.0,
+        "mean_pre_h": 0.0, "mean_tank_K": 0.0, "mean_rel_u": 0.0, "mean_grd_u": 0.0,
+    }
+    cache_tag = "CACHED" if not val_needed else f"{time.time()-t0:.1f}s"
+    _log(f"[Iter 00a | VAL BASE {base_cls.name}] val_mean_{n_steps} = {base_val:.4f} ({cache_tag})")
     for r in val_base_res:
         _log(f"    {r['scenario']:30s}: {r['total_r']:8.4f}")
 
     # --- Step 0b: Exact Deterministic Base Control-Variate Cache on Training Buildings ---
     t_tb = time.time()
-    with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
-        trn_base_tasks = [
-            (str(s), str(repo_dir), str(data_root), None, None, int(train_steps), True, 0, base_key)
-            for s in train_scens
-        ]
-        trn_base_res = list(ex.map(_smdp_rollout_worker, trn_base_tasks))
-    base_trn_map = {r["scenario"]: r for r in trn_base_res}
+    trn_needed = [s for s in train_scens if not (precomputed_trn_base and _scen_label(s) in precomputed_trn_base)]
+    base_trn_map: dict[str, dict[str, Any]] = {}
+    if precomputed_trn_base:
+        for s in train_scens:
+            lb = _scen_label(s)
+            if lb in precomputed_trn_base:
+                base_trn_map[lb] = precomputed_trn_base[lb]
+    if trn_needed:
+        with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
+            trn_base_tasks = [
+                (str(s), str(repo_dir), str(data_root), None, None, int(train_steps), True, 0, base_key)
+                for s in trn_needed
+            ]
+            for r in ex.map(_smdp_rollout_worker, trn_base_tasks):
+                base_trn_map[r["scenario"]] = r
+    trn_base_res = [base_trn_map[_scen_label(s)] for s in train_scens]
+    trn_cache_tag = "CACHED" if not trn_needed else f"{time.time()-t_tb:.1f}s"
     _log(
-        f"[Iter 00b | TRAIN CONTROL-VARIATE CACHE] cached {len(trn_base_res)} train scens "
-        f"(mean={np.mean([r['total_r'] for r in trn_base_res]):.4f}) in {time.time()-t_tb:.1f}s"
+        f"[Iter 00b | TRAIN CONTROL-VARIATE CACHE] {len(trn_base_res)} train scens "
+        f"(mean={np.mean([r['total_r'] for r in trn_base_res]):.4f}) [{trn_cache_tag}]"
     )
 
     train_by_clim: dict[str, list[Path]] = {}
@@ -2197,7 +2412,7 @@ def train_smdp_options(
                 _log(
                     f"    {row['scenario']:28s} | {row['position']:16s} ({row['horizon_m']:3d}m) | "
                     f"pre={row['precond_h']:+.3f}h tank={row['tank_bias_K']:+.2f}K rel={row['ahu_relax']:.3f} "
-                    f"| d_r={row['delta_r']:+.4f} d_cmf={row['delta_cmf']:+.4f}"
+                    f"grd={row.get('guard_u', 0.0):.3f} | d_r={row['delta_r']:+.4f} d_cmf={row['delta_cmf']:+.4f}"
                 )
         if snap_probe_rows:
             with snap_csv_path.open("w", newline="", encoding="utf-8") as fh:
@@ -2205,8 +2420,8 @@ def train_smdp_options(
                 writer.writeheader()
                 writer.writerows(snap_probe_rows)
 
-    def _run_val_gate(tag: str, w_cand: dict[str, Any], run_snapshot_xray: bool = False) -> float:
-        nonlocal best_val, best_weights
+    def _run_val_gate(tag: str, it_num: int, w_cand: dict[str, Any], run_snapshot_xray: bool = False) -> float:
+        nonlocal best_val, best_weights, latest_val, best_iter, best_summary
         t_v = time.time()
         with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
             val_tasks = [
@@ -2216,6 +2431,7 @@ def train_smdp_options(
             val_res = list(ex.map(_smdp_rollout_worker, val_tasks))
 
         val_mean = float(np.mean([r["total_r"] for r in val_res]))
+        latest_val = val_mean
         diffs = [r["total_r"] - base_val_map[r["scenario"]]["total_r"] for r in val_res]
         gain_vs_base = val_mean - base_val
         worst_d = float(min(diffs)) if diffs else 0.0
@@ -2229,6 +2445,7 @@ def train_smdp_options(
         ph_agg: dict[str, dict[str, float]] = {}
         total_passive_dr = 0.0
         total_passive_dcmf = 0.0
+        all_pre, all_tnk, all_rel, all_grd = [], [], [], []
         for r in val_res:
             b_ref = base_val_map[r["scenario"]]
             d_s = float(r["total_r"] - b_ref["total_r"])
@@ -2238,32 +2455,45 @@ def train_smdp_options(
             total_passive_dr += p_dr
             total_passive_dcmf += p_dcmf
 
-            pre_list, tnk_list, rel_list = [], [], []
+            pre_list, tnk_list, rel_list, grd_list = [], [], [], []
             for ev in evs_tel:
-                ph_h, tk_k, rl_u = _phys_action_summary(ev["opt_type"], ev["act"])
-                if ev["opt_type"] == "o1" and ev["mask"][0] > 0.5:
+                ph_h, tk_k, rl_u, gd_u = _phys_action_summary(ev["opt_type"], ev["act"])
+                m_ev = ev["mask"]
+                if str(ev["opt_type"]).startswith("o1") and m_ev[0] > 0.5:
                     pre_list.append(ph_h)
+                    all_pre.append(ph_h)
                 elif ev["opt_type"] in ("o2", "o3"):
-                    if ev["mask"][0] > 0.5:
+                    if m_ev[0] > 0.5:
                         tnk_list.append(tk_k)
-                    if ev["mask"][1] > 0.5:
+                        all_tnk.append(tk_k)
+                    if m_ev.size > 1 and m_ev[1] > 0.5:
                         rel_list.append(rl_u)
+                        all_rel.append(rl_u)
+                    if m_ev.size > 2 and m_ev[2] > 0.5:
+                        grd_list.append(gd_u)
+                        all_grd.append(gd_u)
 
                 pt = ev["phase_tag"]
-                acc = ph_agg.setdefault(pt, {"n": 0.0, "dr": 0.0, "dcmf": 0.0, "pre": 0.0, "n_pre": 0.0, "tnk": 0.0, "n_tnk": 0.0, "rel": 0.0, "n_rel": 0.0})
+                acc = ph_agg.setdefault(
+                    pt,
+                    {"n": 0.0, "dr": 0.0, "dcmf": 0.0, "pre": 0.0, "n_pre": 0.0, "tnk": 0.0, "n_tnk": 0.0, "rel": 0.0, "n_rel": 0.0, "grd": 0.0, "n_grd": 0.0},
+                )
                 acc["n"] += 1.0
                 acc["dr"] += float(ev["dr"])
                 acc["dcmf"] += float(ev["dcmf"])
-                if ev["opt_type"] == "o1" and ev["mask"][0] > 0.5:
+                if str(ev["opt_type"]).startswith("o1") and m_ev[0] > 0.5:
                     acc["pre"] += ph_h
                     acc["n_pre"] += 1.0
                 elif ev["opt_type"] in ("o2", "o3"):
-                    if ev["mask"][0] > 0.5:
+                    if m_ev[0] > 0.5:
                         acc["tnk"] += tk_k
                         acc["n_tnk"] += 1.0
-                    if ev["mask"][1] > 0.5:
+                    if m_ev.size > 1 and m_ev[1] > 0.5:
                         acc["rel"] += rl_u
                         acc["n_rel"] += 1.0
+                    if m_ev.size > 2 and m_ev[2] > 0.5:
+                        acc["grd"] += gd_u
+                        acc["n_grd"] += 1.0
 
                 val_opt_rows.append({
                     "tag": tag,
@@ -2275,6 +2505,7 @@ def train_smdp_options(
                     "precond_h": round(ph_h, 4),
                     "tank_K": round(tk_k, 3),
                     "relax_u": round(rl_u, 4),
+                    "guard_u": round(gd_u, 4),
                     "dr": round(float(ev["dr"]), 5),
                     "dcmf": round(float(ev["dcmf"]), 5),
                 })
@@ -2282,6 +2513,7 @@ def train_smdp_options(
             m_pre = float(np.mean(pre_list)) if pre_list else 0.0
             m_tnk = float(np.mean(tnk_list)) if tnk_list else 0.0
             m_rel = float(np.mean(rel_list)) if rel_list else 0.0
+            m_grd = float(np.mean(grd_list)) if grd_list else 0.0
             val_detail_rows.append({
                 "tag": tag,
                 "scenario": r["scenario"],
@@ -2291,21 +2523,23 @@ def train_smdp_options(
                 "mean_precond_h": round(m_pre, 4),
                 "mean_tank_K": round(m_tnk, 3),
                 "mean_relax_u": round(m_rel, 4),
+                "mean_guard_u": round(m_grd, 4),
             })
             _log(
-                f"      {r['scenario']:28s}: d_r={d_s:+.4f} | pre={m_pre:+.3f}h tank={m_tnk:+.2f}K rel={m_rel:.3f}"
+                f"      {r['scenario']:28s}: d_r={d_s:+.4f} | pre={m_pre:+.3f}h tank={m_tnk:+.2f}K rel={m_rel:.3f} grd={m_grd:.3f}"
             )
 
         if ph_agg:
-            _log("    [SMDP Telescoping Option Diagnostics across 10 unseen scenarios]")
+            _log("    [SMDP Telescoping Option Diagnostics across unseen scenarios]")
             for ph_k in sorted(ph_agg):
                 d = ph_agg[ph_k]
                 m_pre = d["pre"] / max(d["n_pre"], 1.0)
                 m_tnk = d["tnk"] / max(d["n_tnk"], 1.0)
                 m_rel = d["rel"] / max(d["n_rel"], 1.0)
+                m_grd = d["grd"] / max(d["n_grd"], 1.0)
                 _log(
                     f"      {ph_k:16s} ({int(d['n']):3d} opts): sum_dr={d['dr']:+.4f} sum_dcmf={d['dcmf']:+.4f} "
-                    f"| pre={m_pre:+.3f}h tank={m_tnk:+.2f}K rel={m_rel:.3f}"
+                    f"| pre={m_pre:+.3f}h tank={m_tnk:+.2f}K rel={m_rel:.3f} grd={m_grd:.3f}"
                 )
             _log(f"      {'P0_PASSIVE':16s} (  -     ): sum_dr={total_passive_dr:+.4f} sum_dcmf={total_passive_dcmf:+.4f}")
 
@@ -2323,7 +2557,17 @@ def train_smdp_options(
         is_best = (val_mean > best_val + 1e-6) and (worst_d >= -0.08)
         if is_best:
             best_val = val_mean
+            best_iter = it_num
             best_weights = w_cand
+            best_summary = {
+                "wins": wins,
+                "losses": losses,
+                "worst_d": worst_d,
+                "mean_pre_h": float(np.mean(all_pre)) if all_pre else 0.0,
+                "mean_tank_K": float(np.mean(all_tnk)) if all_tnk else 0.0,
+                "mean_rel_u": float(np.mean(all_rel)) if all_rel else 0.0,
+                "mean_grd_u": float(np.mean(all_grd)) if all_grd else 0.0,
+            }
             out_weights.write_text(json.dumps(best_weights, separators=(",", ":")), encoding="utf-8")
             _log(f"  >>> NEW BEST saved to {out_weights} ({out_weights.stat().st_size:,} bytes)")
 
@@ -2331,29 +2575,51 @@ def train_smdp_options(
             _run_snapshot_probe(tag, w_cand)
         return val_mean
 
-    # Separate Adam optimizer per independent SMDP Option (`o1`, `o2`, `o3`)
-    opts = {
-        k: torch.optim.Adam(model.heads[k].parameters(), lr=lr, eps=1e-5)
-        for k in ("o1", "o2", "o3")
-    }
-    sigma0_map = {
-        "o1": np.array([0.32], dtype=np.float32),
-        "o2": np.array([0.32, 1.15], dtype=np.float32),
-        "o3": np.array([0.32, 1.15], dtype=np.float32),
-    }
+    # Separate Adam optimizer per independent SMDP Option head
+    opts = {k: torch.optim.Adam(model.heads[k].parameters(), lr=lr, eps=1e-5) for k in head_keys}
+    if is_v5:
+        sigma0_map = {
+            "o1_day1": np.array([0.32], dtype=np.float32),
+            "o1_lrn": np.array([0.32], dtype=np.float32),
+            "o2": np.array([0.32, 1.15, 1.15], dtype=np.float32),
+            "o3": np.array([0.32, 1.15, 1.15], dtype=np.float32),
+        }
+    else:
+        sigma0_map = {
+            "o1": np.array([0.32], dtype=np.float32),
+            "o2": np.array([0.32, 1.15], dtype=np.float32),
+            "o3": np.array([0.32, 1.15], dtype=np.float32),
+        }
     replay_batches: list[list[dict[str, Any]]] = []
-    val_every = 4 if n_iters >= 8 else max(1, n_iters // 2)
+    if val_every is None:
+        val_every = 4 if n_iters >= 8 else max(1, n_iters // 2)
+    else:
+        val_every = max(1, int(val_every))
 
     for it in range(1, n_iters + 1):
         t_it = time.time()
         frac = float(it - 1) / max(float(n_iters - 1), 1.0)
         sig_sym = 0.32 * (1.0 - frac) + 0.16 * frac
         sig_rel = 1.15 * (1.0 - frac) + 0.55 * frac
-        cur_std_map = {
-            "o1": np.array([sig_sym], dtype=np.float32),
-            "o2": np.array([sig_sym, sig_rel], dtype=np.float32),
-            "o3": np.array([sig_sym, sig_rel], dtype=np.float32),
-        }
+        if cosine_lr and n_iters > 1:
+            lr_now = float(lr) * (0.25 + 0.75 * 0.5 * (1.0 + math.cos(math.pi * float(it - 1) / float(n_iters))))
+            for opt_adam in opts.values():
+                for pg in opt_adam.param_groups:
+                    pg["lr"] = lr_now
+
+        if is_v5:
+            cur_std_map = {
+                "o1_day1": np.array([sig_sym], dtype=np.float32),
+                "o1_lrn": np.array([sig_sym], dtype=np.float32),
+                "o2": np.array([sig_sym, sig_rel, sig_rel], dtype=np.float32),
+                "o3": np.array([sig_sym, sig_rel, sig_rel], dtype=np.float32),
+            }
+        else:
+            cur_std_map = {
+                "o1": np.array([sig_sym], dtype=np.float32),
+                "o2": np.array([sig_sym, sig_rel], dtype=np.float32),
+                "o3": np.array([sig_sym, sig_rel], dtype=np.float32),
+            }
 
         batch_scens = _next_stratified_batch()
         w_roll = model.export_numpy(zero_init_identity=False)
@@ -2372,6 +2638,8 @@ def train_smdp_options(
             evs_tel, _, _ = compute_telescoping_smdp_returns(
                 tr["events"], tr["step_r"], tr["step_cmf"], b_ref["step_r"], b_ref["step_cmf"], gamma_opt=gamma_opt
             )
+            for ev in evs_tel:
+                ev["scenario_name"] = tr["scenario"]
             iter_events.extend(evs_tel)
 
         replay_batches.append(iter_events)
@@ -2379,11 +2647,24 @@ def train_smdp_options(
             replay_batches.pop(0)
         pool_events = [ev for sub in replay_batches for ev in sub]
 
-        # Per-Option, Per-Factor Clipped GePPO + Exact Reference KL Anchor + Ridge Penalty
-        kl_report: dict[str, float] = {"o1": 0.0, "o2": 0.0, "o3": 0.0}
-        cnt_report: dict[str, int] = {"o1": 0, "o2": 0, "o3": 0}
+        # Soft per-scenario RMS scale balancing so extreme-magnitude cold buildings cannot drown warm climates
+        scen_vals: dict[str, list[float]] = {}
+        for ev in pool_events:
+            scen_vals.setdefault(str(ev.get("scenario_name", "")), []).append(float(ev["dG"]))
+        scen_weight_map: dict[str, float] = {}
+        for sn, vals in scen_vals.items():
+            if climate_balance and vals:
+                arr_v = np.asarray(vals, dtype=np.float64)
+                rms_s = float(np.sqrt(np.mean(arr_v ** 2)))
+                scen_weight_map[sn] = 1.0 / math.sqrt(max(rms_s, 0.015))
+            else:
+                scen_weight_map[sn] = 1.0
 
-        for opt_k in ("o1", "o2", "o3"):
+        # Per-Option, Per-Factor Clipped GePPO + Exact Reference KL Anchor + Zero-Baseline RMS
+        kl_report: dict[str, float] = {k: 0.0 for k in head_keys}
+        cnt_report: dict[str, int] = {k: 0 for k in head_keys}
+
+        for opt_k in head_keys:
             evs_k = [ev for ev in pool_events if ev["opt_type"] == opt_k]
             cnt_report[opt_k] = len(evs_k)
             if not evs_k:
@@ -2395,6 +2676,11 @@ def train_smdp_options(
             b_mu_t = torch.tensor(np.stack([ev["behav_mu"] for ev in evs_k]), dtype=torch.float32, device=device)
             b_std_t = torch.tensor(np.stack([ev["behav_std"] for ev in evs_k]), dtype=torch.float32, device=device)
             dg_t = torch.tensor([ev["dG"] for ev in evs_k], dtype=torch.float32, device=device)
+            w_all_t = torch.tensor(
+                [scen_weight_map.get(str(ev.get("scenario_name", "")), 1.0) for ev in evs_k],
+                dtype=torch.float32,
+                device=device,
+            )
 
             cur_std_t = torch.tensor(cur_std_map[opt_k], dtype=torch.float32, device=device)
             sig0_t = torch.tensor(sigma0_map[opt_k], dtype=torch.float32, device=device)
@@ -2424,8 +2710,15 @@ def train_smdp_options(
                         continue
                     any_active = True
                     dg_j = dg_t[act_idx]
-                    std_dg = torch.clamp(dg_j.std(unbiased=False), min=0.005)
-                    adv_j = (dg_j - dg_j.mean()) / std_dg
+                    w_j = w_all_t[act_idx]
+                    w_j = w_j / torch.clamp(w_j.mean(), min=1e-6)
+                    wdg_j = w_j * dg_j
+                    if zero_baseline:
+                        rms_dg = torch.clamp(torch.sqrt((wdg_j ** 2).mean()), min=0.005)
+                        adv_j = torch.clamp(wdg_j / rms_dg, -4.0, 4.0)
+                    else:
+                        std_dg = torch.clamp(wdg_j.std(unbiased=False), min=0.005)
+                        adv_j = torch.clamp((wdg_j - wdg_j.mean()) / std_dg, -4.0, 4.0)
 
                     lp_j = -0.5 * ((u_t[act_idx, j] - mu_lat[act_idx, j]) / cur_std_t[j]) ** 2 - torch.log(cur_std_t[j])
                     ratio_j = torch.exp(torch.clamp(lp_j - behav_lp_t[act_idx, j], -4.0, 4.0))
@@ -2457,21 +2750,185 @@ def train_smdp_options(
                     break
             kl_report[opt_k] = kl_k
 
+        buf_str = " ".join(f"{k}={cnt_report[k]}" for k in head_keys)
+        kl_str = ",".join(f"{kl_report[k]:.4f}" for k in head_keys)
         _log(
             f"[Iter {it:02d}/{n_iters}] trn_d_r_vs_base={np.mean(trn_dr_list):+.4f} "
-            f"| buf_opts=(o1={cnt_report['o1']}, o2={cnt_report['o2']}, o3={cnt_report['o3']}) "
-            f"| kl=({kl_report['o1']:.4f},{kl_report['o2']:.4f},{kl_report['o3']:.4f}) "
-            f"| sig=({sig_sym:.2f},{sig_rel:.2f}) | {time.time()-t_it:.1f}s"
+            f"| buf=({buf_str}) | kl=({kl_str}) | sig=({sig_sym:.2f},{sig_rel:.2f}) | {time.time()-t_it:.1f}s"
         )
 
         if (it % val_every == 0) or (it == n_iters):
             run_xray = (it == val_every) or (it == n_iters)
-            _run_val_gate(f"Iter {it:02d}", model.export_numpy(zero_init_identity=False), run_snapshot_xray=run_xray)
+            _run_val_gate(f"Iter {it:02d}", it, model.export_numpy(zero_init_identity=False), run_snapshot_xray=run_xray)
 
     if best_val > base_val + 1e-6:
         _run_snapshot_probe("BEST_SAVED", best_weights)
 
+    if return_details:
+        return best_val, base_val, {
+            "arch": arch,
+            "base_policy": base_key,
+            "base_val": base_val,
+            "best_val": best_val,
+            "latest_val": latest_val,
+            "gain_vs_base": best_val - base_val,
+            "best_iter": best_iter,
+            **best_summary,
+            "weights_path": str(out_weights),
+            "val_base_map": base_val_map,
+            "trn_base_map": base_trn_map,
+        }
     return best_val, base_val
+
+
+def run_rl_ablation_suite(
+    repo_dir: Path,
+    data_root: Path | None = None,
+    out_dir: Path | None = None,
+    cases: list[dict[str, Any]] | None = None,
+    n_iters: int = 8,
+    n_workers: int = 4,
+    batch_scenarios: int = 10,
+    n_steps: int = 2016,
+    train_steps: int = 1080,
+    lr: float = 2.5e-3,
+    fold_id: int = 1,
+    seed: int = 42,
+):
+    """Run Multi-Case RL Algorithm & Base-Pairing Ablation with Base Rollout Cache Reuse."""
+    import pandas as pd
+
+    if out_dir is None:
+        out_dir = repo_dir
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cases_dir = out_dir / "ablation_cases"
+    cases_dir.mkdir(parents=True, exist_ok=True)
+
+    if cases is None:
+        cases = [
+            {
+                "name": "1_RL_v4_1_on_CrownV4",
+                "base_policy": "crown_v4",
+                "arch": "smdp_options_v4",
+                "zero_baseline": True,
+                "climate_balance": True,
+                "cosine_lr": True,
+                "note": "Legacy v4 3-option + Zero-Baseline RMS + Climate Balance on old Crown v4",
+            },
+            {
+                "name": "2_RL_v5_on_CrownV4",
+                "base_policy": "crown_v4",
+                "arch": "smdp_options_v5",
+                "zero_baseline": True,
+                "climate_balance": True,
+                "cosine_lr": True,
+                "note": "SMDP v5 (split o1 + POMDP Occ/Noise + comfort_guard) on Crown v4 (cached base)",
+            },
+            {
+                "name": "3_RL_v5_on_CrownV5",
+                "base_policy": "crown_v5",
+                "arch": "smdp_options_v5",
+                "zero_baseline": True,
+                "climate_balance": True,
+                "cosine_lr": True,
+                "note": "SMDP v5 paired with Crown v5 (v4 + H1b adaptive cold-start)",
+            },
+            {
+                "name": "4_RL_v5_on_CrownV6",
+                "base_policy": "crown_v6",
+                "arch": "smdp_options_v5",
+                "zero_baseline": True,
+                "climate_balance": True,
+                "cosine_lr": True,
+                "note": "SMDP v5 paired with Crown v6 (v5 + Thermal OccSense)",
+            },
+        ]
+
+    base_cache_val: dict[str, dict[str, dict[str, Any]]] = {}
+    base_cache_trn: dict[str, dict[str, dict[str, Any]]] = {}
+    rows: list[dict[str, Any]] = []
+    v4_ref_val: float | None = None
+    best_overall_val = -1e18
+    best_overall_meta: dict[str, Any] | None = None
+
+    for idx, cfg in enumerate(cases, 1):
+        cname = str(cfg["name"])
+        bpol = str(cfg.get("base_policy", "crown_v6"))
+        arch = str(cfg.get("arch", "smdp_options_v5"))
+        cdir = cases_dir / cname
+        cdir.mkdir(parents=True, exist_ok=True)
+        wpath = cdir / "hierarchical_ppo_weights.json"
+        print("\n" + "=" * 96, flush=True)
+        print(f"[RL ABLATION {idx}/{len(cases)}] {cname} | Base={bpol} | Arch={arch}", flush=True)
+        print(f"  {cfg.get('note', '')}", flush=True)
+        print("=" * 96, flush=True)
+
+        t_c = time.time()
+        best_v, base_v, det = train_smdp_options(
+            repo_dir=repo_dir,
+            data_root=data_root,
+            n_iters=int(cfg.get("n_iters", n_iters)),
+            n_workers=n_workers,
+            batch_scenarios=batch_scenarios,
+            n_steps=n_steps,
+            train_steps=train_steps,
+            lr=float(cfg.get("lr", lr)),
+            fold_id=fold_id,
+            seed=seed,
+            out_weights=wpath,
+            base_policy=bpol,
+            arch=arch,
+            zero_baseline=bool(cfg.get("zero_baseline", True)),
+            climate_balance=bool(cfg.get("climate_balance", True)),
+            cosine_lr=bool(cfg.get("cosine_lr", True)),
+            precomputed_val_base=base_cache_val.get(bpol),
+            precomputed_trn_base=base_cache_trn.get(bpol),
+            return_details=True,
+        )
+        base_cache_val[bpol] = det["val_base_map"]
+        base_cache_trn[bpol] = det["trn_base_map"]
+        if bpol == "crown_v4" and v4_ref_val is None:
+            v4_ref_val = base_v
+
+        row = {
+            "case": cname,
+            "base_policy": bpol,
+            "arch": arch,
+            "zero_baseline": bool(cfg.get("zero_baseline", True)),
+            "climate_balance": bool(cfg.get("climate_balance", True)),
+            "base_val": round(base_v, 5),
+            "best_rl_val": round(best_v, 5),
+            "latest_rl_val": round(det["latest_val"], 5),
+            "rl_gain_vs_own_base": round(best_v - base_v, 5),
+            "gain_vs_crown_v4": (round(best_v - v4_ref_val, 5) if v4_ref_val is not None else float("nan")),
+            "best_iter": int(det["best_iter"]),
+            "W/L_vs_base": f"{det['wins']}/{det['losses']}",
+            "worst_scen": round(float(det["worst_d"]), 5),
+            "mean_pre_h": round(float(det["mean_pre_h"]), 4),
+            "mean_tank_K": round(float(det["mean_tank_K"]), 3),
+            "mean_rel_u": round(float(det["mean_rel_u"]), 4),
+            "mean_grd_u": round(float(det["mean_grd_u"]), 4),
+            "wall_s": round(time.time() - t_c, 1),
+        }
+        rows.append(row)
+        df_sum = pd.DataFrame(rows)
+        df_sum.to_csv(out_dir / "ablation_rl_summary.csv", index=False)
+
+        if best_v > best_overall_val:
+            best_overall_val = best_v
+            best_overall_meta = {**row, "weights_path": str(wpath)}
+            (out_dir / "hierarchical_ppo_weights.json").write_text(wpath.read_text(encoding="utf-8"), encoding="utf-8")
+            (out_dir / "best_ablation_meta.json").write_text(json.dumps(best_overall_meta, indent=2), encoding="utf-8")
+
+    df_final = pd.DataFrame(rows)
+    print("\n" + "=" * 112, flush=True)
+    print("[TONG HOP ABLATION RL THUAT TOAN x BASE POLICY TREN FOLD-1 VAL (10 UNSEEN SCENS, 2016 STEPS)]", flush=True)
+    print("=" * 112, flush=True)
+    print(df_final.to_string(index=False), flush=True)
+    if best_overall_meta is not None:
+        print(f"\n>>> OVERALL WINNER: {best_overall_meta['case']} (val={best_overall_meta['best_rl_val']:.5f}) saved to {out_dir / 'hierarchical_ppo_weights.json'}", flush=True)
+    return df_final
 
 
 def train_hierarchical_ppo(
@@ -2497,8 +2954,12 @@ def train_hierarchical_ppo(
     warm_rollout_steps: int = 1152,
     warm_horizon: int = 36,
     framework: str = "smdp_options",
+    arch: str = "smdp_options_v5",
+    zero_baseline: bool = True,
+    climate_balance: bool = True,
+    cosine_lr: bool = True,
 ):
-    """Unified RL Trainer Entrypoint — defaults to theoretically grounded `smdp_options` (`smdp_options_v4`)."""
+    """Unified RL Trainer Entrypoint — defaults to theoretically grounded `smdp_options_v5`."""
     del macro_steps, gamma, gae_lambda, warmup_from_snapshots, warm_rollout_steps, warm_horizon, framework
     lr_eff = float(lr) if float(lr) >= 5e-4 else 2.5e-3
     return train_smdp_options(
@@ -2517,6 +2978,10 @@ def train_hierarchical_ppo(
         seed=seed,
         out_weights=out_weights,
         base_policy=base_policy,
+        arch=arch,
+        zero_baseline=zero_baseline,
+        climate_balance=climate_balance,
+        cosine_lr=cosine_lr,
     )
 
 
@@ -2526,11 +2991,12 @@ if __name__ == "__main__":
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--batch-scenarios", type=int, default=10)
     ap.add_argument("--steps", type=int, default=2016)
-    ap.add_argument("--train-steps", type=int, default=1152)
+    ap.add_argument("--train-steps", type=int, default=1080)
     ap.add_argument("--lr", type=float, default=2.5e-3)
     ap.add_argument("--split", choices=["building_fold", "scenario"], default="building_fold")
     ap.add_argument("--fold", type=int, default=1)
-    ap.add_argument("--base-policy", choices=["crown_v6", "crown_v5", "crown_v4", "apex_v3"], default="crown_v6")
+    ap.add_argument("--base-policy", choices=sorted(BASE_POLICY_MAP.keys()), default="crown_v6")
+    ap.add_argument("--arch", choices=["smdp_options_v5", "smdp_options_v4"], default="smdp_options_v5")
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
     train_smdp_options(
@@ -2545,5 +3011,6 @@ if __name__ == "__main__":
         fold_id=args.fold,
         seed=args.seed,
         base_policy=args.base_policy,
+        arch=args.arch,
     )
 

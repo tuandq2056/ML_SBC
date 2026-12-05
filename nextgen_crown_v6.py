@@ -54,6 +54,8 @@ class NextGenCrownV6Candidate(NextGenCrownV5Policy):
         # [V6-2] Optional compact 2-level Multi-Pressure AHU Sub-Grid (ablation switch, default False)
         enable_v6_multi_pressure=False,
         v6_sub_pressure_scale=0.55,
+        # [V6-3] Optional mode-transition step-load estimator & noise-spike damping (ablation switch, default False)
+        enable_v6_mode_step_drift=False,
     )
 
     def reset(self):
@@ -65,6 +67,8 @@ class NextGenCrownV6Candidate(NextGenCrownV5Policy):
         self._occ_coupling = 8.0 * area_safe
         self._occ_load = np.zeros(n, dtype=float)
         self._occ_mode_step = 8.0 * area_safe
+        self._occ_mode_res_corr = np.zeros(n, dtype=float)
+        self._occ_n_mode_jumps = 0
         self._occ_mass: np.ndarray | None = None
         self._occ_seen: np.ndarray | None = None
         self._occ_applied: list[tuple[np.ndarray, np.ndarray, np.ndarray, bool, np.ndarray]] = []
@@ -111,7 +115,9 @@ class NextGenCrownV6Candidate(NextGenCrownV5Policy):
         if self._occ_sensed_step == self.step_count:
             return
         self._occ_sensed_step = self.step_count
-        if not bool(self.parameters.get("enable_v6_occ_sense", True)):
+        use_occ = bool(self.parameters.get("enable_v6_occ_sense", True))
+        use_ms = bool(self.parameters.get("enable_v6_mode_step_drift", False))
+        if not (use_occ or use_ms):
             self._occ_active_released[:] = False
             return
         try:
@@ -162,7 +168,12 @@ class NextGenCrownV6Candidate(NextGenCrownV5Policy):
             )
         self._occ_seen = reading.copy()
 
-        if self._occ_sense_dead or self.occupancy_index is None or self.occupancy_index >= obs_arr.size:
+        if (
+            not bool(self.parameters.get("enable_v6_occ_sense", True))
+            or self._occ_sense_dead
+            or self.occupancy_index is None
+            or self.occupancy_index >= obs_arr.size
+        ):
             return
         count = float(obs_arr[self.occupancy_index])
         if not np.isfinite(count) or count < -0.5 or abs(count - round(count)) > 1e-6:
@@ -369,12 +380,30 @@ class NextGenCrownV6Candidate(NextGenCrownV5Policy):
             "predicted": predicted,
         }
 
+    def _learn(self, observed):
+        if (
+            bool(self.parameters.get("enable_v6_mode_step_drift", False))
+            and len(self.history) >= 3
+            and (bool(self.history[-2]["mode"]) != bool(self.history[-3]["mode"]))
+        ):
+            prev_err = self.model_error.copy()
+            prev_ol = self._ol_aug_err.copy()
+            super()._learn(observed)
+            self.model_error = prev_err
+            self._ol_aug_err = prev_ol
+            self._occ_n_mode_jumps += 1
+            return
+        super()._learn(observed)
+
     def get_action(self, obs):
         flat_obs = np.asarray(obs, dtype=float).reshape(-1)
         self._ensure_occ_sensed(flat_obs)
         mass_snap = self._occ_mass.copy() if self._occ_mass is not None else np.full(self.n_zones, 294.0)
         action = super().get_action(flat_obs)
-        if bool(self.parameters.get("enable_v6_occ_sense", True)) and self.history:
+        if (
+            bool(self.parameters.get("enable_v6_occ_sense", True))
+            or bool(self.parameters.get("enable_v6_mode_step_drift", False))
+        ) and self.history:
             h_last = self.history[-1]
             self._occ_applied.append((
                 h_last["conductance"].copy(),
@@ -396,6 +425,7 @@ class NextGenCrownV6Policy(NextGenCrownV6Candidate):
         NextGenCrownV6Candidate.DEFAULTS,
         enable_v6_occ_sense=True,
         enable_v6_multi_pressure=False,
+        enable_v6_mode_step_drift=False,
     )
 
 
@@ -413,11 +443,65 @@ class CrownV6_PlusMultiPressure2(NextGenCrownV6Policy):
     DEFAULTS = dict(NextGenCrownV6Policy.DEFAULTS, enable_v6_multi_pressure=True, v6_sub_pressure_scale=0.55)
 
 
+class CrownV4_PlusOccSense(NextGenCrownV6Candidate):
+    """Ablation: Apply `v6` Thermal Occupancy Sensing directly onto `Crown v4` (WITHOUT `v5 H1b`)."""
+
+    name = "v4_plus_occsense"
+    DEFAULTS = dict(
+        NextGenCrownV6Candidate.DEFAULTS,
+        final_step_lead_n=0,
+        enable_v6_occ_sense=True,
+        enable_v6_multi_pressure=False,
+        enable_v6_mode_step_drift=False,
+    )
+
+
+class CrownV4_PlusMultiPressure2(NextGenCrownV6Candidate):
+    """Ablation: Apply `nmindui`/`v6` 2-level Multi-Pressure Sub-Grid directly onto `Crown v4`."""
+
+    name = "v4_plus_mp2"
+    DEFAULTS = dict(
+        NextGenCrownV6Candidate.DEFAULTS,
+        final_step_lead_n=0,
+        enable_v6_occ_sense=False,
+        enable_v6_multi_pressure=True,
+        enable_v6_mode_step_drift=False,
+    )
+
+
+class CrownV4_PlusModeStep(NextGenCrownV6Candidate):
+    """Ablation: Isolate `06:00/19:00` mode-transition error shock directly on `Crown v4`."""
+
+    name = "v4_plus_modestep"
+    DEFAULTS = dict(
+        NextGenCrownV6Candidate.DEFAULTS,
+        final_step_lead_n=0,
+        enable_v6_occ_sense=False,
+        enable_v6_multi_pressure=False,
+        enable_v6_mode_step_drift=True,
+    )
+
+
+class CrownV6_PlusMP2AndModeStep(NextGenCrownV6Policy):
+    """Ablation: Full synthesis (`Crown v6` + `MultiPressure2` + `ModeStep`)."""
+
+    name = "crown_v6_full"
+    DEFAULTS = dict(
+        NextGenCrownV6Policy.DEFAULTS,
+        enable_v6_multi_pressure=True,
+        enable_v6_mode_step_drift=True,
+    )
+
+
 CROWN_V6_REGISTRY = {
     "crown_v5_anchor": NextGenCrownV5Policy,
     "nextgen_crown_v6": NextGenCrownV6Policy,
     "crown_v6_occ_min6": CrownV6_OccMin6,
     "crown_v6_plus_mp2": CrownV6_PlusMultiPressure2,
+    "v4_plus_occsense": CrownV4_PlusOccSense,
+    "v4_plus_mp2": CrownV4_PlusMultiPressure2,
+    "v4_plus_modestep": CrownV4_PlusModeStep,
+    "crown_v6_full": CrownV6_PlusMP2AndModeStep,
 }
 
 

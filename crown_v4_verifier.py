@@ -50,11 +50,19 @@ try:
         NextGenCrownV6Policy,
         CrownV6_OccMin6,
         CrownV6_PlusMultiPressure2,
+        CrownV4_PlusOccSense,
+        CrownV4_PlusMultiPressure2,
+        CrownV4_PlusModeStep,
+        CrownV6_PlusMP2AndModeStep,
     )
 except ImportError:  # pragma: no cover
     NextGenCrownV6Policy = None
     CrownV6_OccMin6 = None
     CrownV6_PlusMultiPressure2 = None
+    CrownV4_PlusOccSense = None
+    CrownV4_PlusMultiPressure2 = None
+    CrownV4_PlusModeStep = None
+    CrownV6_PlusMP2AndModeStep = None
 
 try:
     from hierarchical_residual_ppo import (
@@ -64,6 +72,7 @@ try:
         _compute_ahu_calm_shield,
         _apply_policy_macro_action,
         _decode_dow,
+        _select_train_val_scenarios,
     )
 except ImportError:  # pragma: no cover
     SMDPOptionNumpyActor = None
@@ -72,6 +81,7 @@ except ImportError:  # pragma: no cover
     _compute_ahu_calm_shield = None
     _apply_policy_macro_action = None
     _decode_dow = None
+    _select_train_val_scenarios = None
 
 SCENARIOS_AUDIT_8 = [
     "building_train_1/atlanta_2",
@@ -262,6 +272,14 @@ if CrownV6_OccMin6 is not None:
     VERIFY_CANDIDATES["crown_v6_occ_min6"] = CrownV6_OccMin6
 if CrownV6_PlusMultiPressure2 is not None:
     VERIFY_CANDIDATES["crown_v6_plus_mp2"] = CrownV6_PlusMultiPressure2
+if CrownV4_PlusOccSense is not None:
+    VERIFY_CANDIDATES["v4_plus_occsense"] = CrownV4_PlusOccSense
+if CrownV4_PlusMultiPressure2 is not None:
+    VERIFY_CANDIDATES["v4_plus_mp2"] = CrownV4_PlusMultiPressure2
+if CrownV4_PlusModeStep is not None:
+    VERIFY_CANDIDATES["v4_plus_modestep"] = CrownV4_PlusModeStep
+if CrownV6_PlusMP2AndModeStep is not None:
+    VERIFY_CANDIDATES["crown_v6_full"] = CrownV6_PlusMP2AndModeStep
 if CrownV5_PlusH2bCoolPrecharge is not None:
     VERIFY_CANDIDATES["crown_v5_h1b_plus_h2b"] = CrownV5_PlusH2bCoolPrecharge
 if CrownV5_PlusH4OccGuard is not None:
@@ -383,13 +401,26 @@ def run_part1_leak_and_ablation(
     code_dir: Path,
     data_root: Path,
     out_dir: Path,
-    scenarios: list[str] = SCENARIOS_AUDIT_8,
+    scenarios: list[str] | str = SCENARIOS_AUDIT_8,
     candidates: list[str] | None = None,
     n_steps: int = 2016,
     n_workers: int = 4,
+    fold_id: int | None = None,
+    out_prefix: str = "crown_v4",
 ):
     if candidates is None:
         candidates = list(VERIFY_CANDIDATES.keys())
+
+    if scenarios == "fold1" or fold_id is not None:
+        fid = 1 if fold_id is None else int(fold_id)
+        all_scens = sorted([p.parent for p in (Path(data_root) / "smart_buildings" / "training_scenarios").rglob("config.gin")])
+        if _select_train_val_scenarios is not None and all_scens:
+            _, val_scens = _select_train_val_scenarios(all_scens, split_mode="building_fold", fold_id=fid)
+            scenarios_use = [f"{s.parts[-2]}/{s.parts[-1]}" for s in val_scens]
+        else:
+            scenarios_use = list(SCENARIOS_AUDIT_8)
+    else:
+        scenarios_use = list(scenarios)
 
     # Only run cold-only standby candidates on cold/shoulder climates (atlanta/phoenix/singapore never approach 262K!)
     # For non-cold climates, copy nextgen_crown_v4 result to save ~30% CPU time with 0.000000 mathematical difference!
@@ -399,14 +430,14 @@ def run_part1_leak_and_ablation(
     jobs = []
     skipped_pairs = []
     for c in candidates:
-        for s in scenarios:
+        for s in scenarios_use:
             clim = s.split("/")[-1].split("_")[0]
             if c in cold_only_cands and clim not in cold_climates:
                 skipped_pairs.append((c, s))
             else:
                 jobs.append((c, s, str(code_dir), str(data_root), n_steps))
 
-    print(f"=== PART 1: CROWN V4 LEAK MAP & ISOLATED ABLATION ({len(jobs)} jobs + {len(skipped_pairs)} exact warm-climate copies, {n_workers} workers) ===", flush=True)
+    print(f"=== PART 1: LEAK MAP & MULTI-CASE ABLATION ({len(scenarios_use)} scens, {len(jobs)} jobs + {len(skipped_pairs)} exact warm copies, {n_workers} workers) ===", flush=True)
     t0 = time.perf_counter()
     results = []
     ctx = multiprocessing.get_context("fork" if os.name != "nt" else "spawn")
@@ -419,13 +450,14 @@ def run_part1_leak_and_ablation(
 
     base_by_scen = {r["scenario"]: r for r in results if r["cand"] == "nextgen_crown_v4"}
     for c, s in skipped_pairs:
-        cp = copy.deepcopy(base_by_scen[s])
-        cp["cand"] = c
-        results.append(cp)
+        if s in base_by_scen:
+            cp = copy.deepcopy(base_by_scen[s])
+            cp["cand"] = c
+            results.append(cp)
 
-    # 1. Summary Table: R1_8 Mean + Unweighted 5-Climate Balanced Mean (True LB Proxy)
+    # 1. Summary Table: Mean + Unweighted 5-Climate Balanced Mean (True LB Proxy)
     df_scen = pd.DataFrame([{k: v for k, v in r.items() if k not in ("phases", "hours")} for r in results])
-    df_scen.to_csv(out_dir / "crown_v4_ablation_scenarios.csv", index=False)
+    df_scen.to_csv(out_dir / f"{out_prefix}_ablation_scenarios.csv", index=False)
 
     piv = df_scen.pivot(index="scenario", columns="cand", values="total_r")
     base_col = piv["nextgen_crown_v4"]
@@ -439,28 +471,30 @@ def run_part1_leak_and_ablation(
         base_clim_mean = float(clim_piv["nextgen_crown_v4"].mean())
         sum_rows.append({
             "candidate": c,
-            "R1_8_mean": round(float(piv[c].mean()), 4),
-            "gain_R1_8": round(float(diff.mean()), 4),
-            "Clim5_Bal_Mean": round(clim_mean, 4),
-            "gain_Clim5_LB": round(clim_mean - base_clim_mean, 4),
+            f"Mean_{len(scenarios_use)}s": round(float(piv[c].mean()), 5),
+            "gain_vs_v4": round(float(diff.mean()), 5),
+            "Clim5_Bal_Mean": round(clim_mean, 5),
+            "gain_Clim5_LB": round(clim_mean - base_clim_mean, 5),
             "W/L": f"{int((diff > 1e-4).sum())}/{int((diff < -1e-4).sum())}",
-            "worst_scen": round(float(diff.min()), 4),
-            "cmf": round(float(sub["cmf"].mean()), 4),
-            "eng": round(float(sub["eng"].mean()), 4),
-            "crb": round(float(sub["crb"].mean()), 4),
+            "worst_scen": round(float(diff.min()), 5),
+            "cmf": round(float(sub["cmf"].mean()), 5),
+            "eng": round(float(sub["eng"].mean()), 5),
+            "crb": round(float(sub["crb"].mean()), 5),
         })
+    df_sum = pd.DataFrame(sum_rows)
+    df_sum.to_csv(out_dir / f"{out_prefix}_ablation_summary.csv", index=False)
     print("\n" + "=" * 105)
-    print("[BANG 1] TONG HOP DOI CHUNG VS NEXTGEN CROWN V4 (LB 0.00971)")
-    print("  * Clim5_Bal_Mean = Trung binh can bang 20%/khi hau (tranh ao giac 3/8 Fairbanks cua R1_8)")
+    print(f"[BANG 1] TONG HOP DOI CHUNG VS NEXTGEN CROWN V4 ({len(scenarios_use)} SCENS, {n_steps} STEPS)")
+    print("  * Clim5_Bal_Mean = Trung binh can bang 20%/khi hau")
     print("=" * 105)
-    print(pd.DataFrame(sum_rows).to_string(index=False))
+    print(df_sum.to_string(index=False))
 
     print("\n--- CHENH LECH TUNG KICH BAN SO VOI CROWN V4 (total_r) ---")
     diff_tbl = piv[candidates].sub(base_col, axis=0)
     diff_tbl.insert(0, "crown_v4_base", base_col)
     print(diff_tbl.round(4).to_string())
 
-    # 2. Phase Leak Map of Crown v4 across all 8 scenarios
+    # 2. Phase Leak Map across evaluated scenarios
     ph_rows = []
     for r in results:
         for ph, d in r["phases"].items():
@@ -473,7 +507,7 @@ def run_part1_leak_and_ablation(
                 "ahu_on_pct": 100.0 * d["ahu_on"] / max(d["steps"], 1.0),
             })
     df_ph = pd.DataFrame(ph_rows)
-    df_ph.to_csv(out_dir / "crown_v4_phase_leaks.csv", index=False)
+    df_ph.to_csv(out_dir / f"{out_prefix}_phase_leaks.csv", index=False)
 
     v4_ph = df_ph[df_ph["cand"] == "nextgen_crown_v4"].groupby("phase").agg(
         steps=("steps", "sum"), r_sum=("r", "sum"), cmf_sum=("cmf", "sum"),
@@ -484,15 +518,15 @@ def run_part1_leak_and_ablation(
     tot_loss = float(v4_ph["r_sum"].sum())
     v4_ph["loss_%"] = 100.0 * v4_ph["r_sum"] / tot_loss if abs(tot_loss) > 1e-9 else 0.0
     print("\n" + "=" * 105)
-    print(f"[BANG 2] BAN DO LO RO CUA NEXTGEN CROWN V4 THEO 8 PHA TRONG NGAY (Tong 8 kich ban = {tot_loss:.4f})")
+    print(f"[BANG 2] BAN DO LO RO CUA NEXTGEN CROWN V4 THEO 8 PHA TRONG NGAY ({len(scenarios_use)} scens, Tong = {tot_loss:.4f})")
     print("=" * 105)
     print(v4_ph[["steps", "r_sum", "loss_%", "cmf_sum", "eng_sum", "crb_sum", "gas_kW", "chill_kW", "fan_kW", "ahu_on_pct"]].round(3).to_string())
 
-    # Show WHERE each non-base candidate gained or lost by phase
-    ph_piv = df_ph.pivot_table(index="phase", columns="cand", values="r", aggfunc="sum")
-    ph_diff = ph_piv[candidates[1:]].sub(ph_piv["nextgen_crown_v4"], axis=0)
-    print("\n--- CHENH LECH DIEM THEO PHA (TOT HON / KEM HON O DAU SO VOI CROWN V4?) ---")
-    print(ph_diff.round(4).to_string())
+    if len(candidates) > 1:
+        ph_piv = df_ph.pivot_table(index="phase", columns="cand", values="r", aggfunc="sum")
+        ph_diff = ph_piv[candidates[1:]].sub(ph_piv["nextgen_crown_v4"], axis=0)
+        print("\n--- CHENH LECH DIEM THEO PHA (TOT HON / KEM HON O DAU SO VOI CROWN V4?) ---")
+        print(ph_diff.round(4).to_string())
     return df_scen, df_ph
 
 
@@ -828,7 +862,7 @@ def _smdp_v6_snapshot_worker(args):
     pol = base_cls(bldg_meta, aspec)
     smdp_actor = (
         SMDPOptionNumpyActor(weights_np)
-        if (weights_np is not None and SMDPOptionNumpyActor is not None and weights_np.get("arch") == "smdp_options_v4")
+        if (weights_np is not None and SMDPOptionNumpyActor is not None and weights_np.get("arch") in ("smdp_options_v4", "smdp_options_v5"))
         else None
     )
 
@@ -985,7 +1019,13 @@ def _smdp_v6_snapshot_worker(args):
                 if rt_b is not None:
                     rt_b.step_before_action(pol_b, obs_b, st=s0 + k)
                     if k > 0 and rt_b.logical_opt != exp_log_opt:
-                        _apply_policy_macro_action(pol_b, np.zeros(2, np.float32), np.zeros(n_ahus_b, np.float32), base_key_str)
+                        _apply_policy_macro_action(
+                            pol_b,
+                            np.zeros(2, np.float32),
+                            np.zeros(n_ahus_b, np.float32),
+                            base_key_str,
+                            aa_guard=np.zeros(n_ahus_b, np.float32),
+                        )
                 elif _apply_policy_macro_action is not None:
                     _apply_policy_macro_action(pol_b, pa_k, aa_k, base_key_str)
                 else:
@@ -1047,7 +1087,7 @@ def run_smdp_v6_snapshot_audit(
     weights_path: Path | None = None,
     base_version: str = "crown_v6",
 ):
-    """Unified Snapshot Audit supporting BOTH `crown_v5` (`Crown v4 + v5 H1b + SMDP v4`) and `crown_v6` (`+ OccSense`)."""
+    """Unified Snapshot Audit supporting BOTH `crown_v5` (`Crown v4 + v5 H1b + SMDP`) and `crown_v6` (`+ OccSense`)."""
     is_v5 = str(base_version) == "crown_v5"
     base_arm_key = "00_v5_base" if is_v5 else "00_v6_base"
     csv_name = "smdp_v5_snapshot_oracle.csv" if is_v5 else "smdp_v6_snapshot_oracle.csv"
@@ -1059,7 +1099,7 @@ def run_smdp_v6_snapshot_audit(
         for cand in sorted(Path("/kaggle/input").rglob("hierarchical_ppo_weights.json")):
             try:
                 d = json.loads(cand.read_text(encoding="utf-8"))
-                if isinstance(d, dict) and d.get("arch") == "smdp_options_v4":
+                if isinstance(d, dict) and d.get("arch") in ("smdp_options_v4", "smdp_options_v5"):
                     w_np = d
                     print(f"Loaded SMDP weights for snapshot comparison: {cand}", flush=True)
                     break

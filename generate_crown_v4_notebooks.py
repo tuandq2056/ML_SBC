@@ -47,10 +47,10 @@ def build_submit_notebook(version: str = "crown_v6") -> dict:
     srcs = {m: _read_mod(m) for m in EMBED_MODULES}
 
     md_source = (
-        f"# Submit NextGen {title_ver} + SMDP Options v4 (`Pure NumPy`, `0 PyTorch`, `Internet = OFF`)\n\n"
+        f"# Submit NextGen {title_ver} + SMDP Options v5/v4 (`Pure NumPy`, `0 PyTorch`, `Internet = OFF`)\n\n"
         "Notebook nộp bài độc lập chuẩn hóa cho **NeurIPS 2026 Smart Buildings**:\n"
         "- **Settings Kaggle:** `Accelerator: None` | `Internet: OFF` | Chỉ cần gắn Competition **`NeurIPS 2026 - Smart Buildings`** "
-        "(tùy chọn gắn thêm Dataset chứa `hierarchical_ppo_weights.json` sau khi train SMDP Options v4).\n"
+        "(tùy chọn gắn thêm Dataset chứa `hierarchical_ppo_weights.json` từ `smdp_options_v5` hoặc `smdp_options_v4`).\n"
         "- Toàn bộ 8 module pure-NumPy được ghi vào `/tmp/sbc_mods` để `/kaggle/working/` **chỉ chứa duy nhất 1 file `submission.parquet`**.\n"
         f"- **Active Variant mặc định:** `{active_var}` (Zero-Init Identity = đúng hệt bản vật lý gốc khi chưa gắn file JSON; đứng dưới Hard Comfort Shield).\n"
     )
@@ -70,7 +70,7 @@ def build_submit_notebook(version: str = "crown_v6") -> dict:
         f"{write_lines}\n\n"
         "if str(MOD_DIR) not in sys.path:\n"
         "    sys.path.insert(0, str(MOD_DIR))\n"
-        "print('Synced pure-NumPy Crown v4 + Crown v5 + Crown v6 + SMDP v4 modules to:', MOD_DIR)\n"
+        "print('Synced pure-NumPy Crown v4 + Crown v5 + Crown v6 + SMDP v5/v4 modules to:', MOD_DIR)\n"
     )
 
     cell2_source = (
@@ -103,7 +103,9 @@ def build_submit_notebook(version: str = "crown_v6") -> dict:
         "            for p in sorted(root.rglob('hierarchical_ppo_weights.json')):\n"
         "                try:\n"
         "                    data = json.loads(p.read_text(encoding='utf-8'))\n"
-        "                    if isinstance(data, dict) and data.get('arch') in ('smdp_options_v4', 'entity_factored_v3', 'entity_factored_v2'):\n"
+        "                    if isinstance(data, dict) and data.get('arch') in (\n"
+        "                        'smdp_options_v5', 'smdp_options_v4', 'entity_factored_v3', 'entity_factored_v2'\n"
+        "                    ):\n"
         "                        print('Loaded Supervisory RL weights from:', p, '| arch:', data.get('arch'))\n"
         "                        return data\n"
         "                except Exception:\n"
@@ -133,8 +135,8 @@ def build_submit_notebook(version: str = "crown_v6") -> dict:
         "if ACTIVE_VARIANT in _RL_MAP:\n"
         "    _rl_w = find_rl_weights()\n"
         "    if _rl_w is None:\n"
-        "        _rl_w = make_zero_init_smdp_weights()\n"
-        "        print('No external weights attached -> using Zero-Init SMDP Options v4 (exact Physics Identity)')\n"
+        "        _rl_w = make_zero_init_smdp_weights(arch='smdp_options_v5')\n"
+        "        print('No external weights attached -> using Zero-Init SMDP Options v5 (exact Physics Identity)')\n"
         "    _RLCls = _RL_MAP[ACTIVE_VARIANT]\n"
         "    _RLCls.WEIGHTS_DICT = _rl_w\n"
         "    _RLCls.DEFAULT_MACRO_STEPS = int(_rl_w.get('macro_steps', MACRO_HOLD_STEPS))\n"
@@ -200,18 +202,21 @@ def build_submit_notebook(version: str = "crown_v6") -> dict:
     }
 
 
-def build_train_ppo_notebook(version: str = "crown_v6") -> dict:
+def build_train_ppo_notebook(version: str = "crown_v6", arch: str = "smdp_options_v5") -> dict:
     is_v5 = version == "crown_v5"
     base_pol = "crown_v5" if is_v5 else "crown_v6"
     title_ver = "NextGen Crown v5 (`Crown v4 + H1b`)" if is_v5 else "NextGen Crown v6 (`Crown v5 H1b + Thermal OccSense`)"
     srcs = {m: _read_mod(m) for m in EMBED_MODULES}
 
     md_source = (
-        f"# Train Phase-Factored Semi-MDP Options (`smdp_options_v4`) on {title_ver}\n\n"
-        f"- **Base Policy:** `base_policy={base_pol!r}`.\n"
-        "- **2 Proven SMDP v4 Fixes Included:**\n"
-        "  1. **`gamma_opt = 1.0` Same-Day Telescoping Return:** Loai bo hoan toan bay 'No Nhiet Lien Option' giua `O1_PRECOND` va `O2_OCC_MORN`.\n"
-        "  2. **`zero_anchor_relax = True`:** Neo `a_relax(u_1 = -3.0) == 0.000000` khong co buoc nhay gian doan tai `Iter 0`.\n"
+        f"# Train Phase-Factored Semi-MDP Options (`{arch}`) on {title_ver}\n\n"
+        f"- **Base Policy:** `base_policy={base_pol!r}` | **SMDP Arch:** `{arch}`.\n"
+        "- **Cai thien Thuat Toan & Tu Tuong `v6` vao RL:**\n"
+        "  1. **`zero_baseline=True`:** Dung thang RMS cua Paired Control-Variate `w_i * dG_i / RMS(w*dG)` (giu nguyen dau am/duong, khong tru batch mean).\n"
+        "  2. **`climate_balance=True`:** Can bang quy mo loi/lo giua Fairbanks (`+-0.20`) va Singapore/Phoenix (`+-0.002`) bang `1/sqrt(scen_rms)`.\n"
+        "  3. **Tach head `o1_day1` vs `o1_lrn`:** Khoi dong lanh ngay 1 khong lam nhieu cac ngay sau khi CtrlY da hoc.\n"
+        "  4. **POMDP Context + Kenh `comfort_guard`:** Nhan `occ_ratio`, `v6_released_frac`, `noise_mad`, `building_scale` va hoc bo siet deadband khi nhieu cao (`<= 0.045 K`).\n"
+        "  5. **`gamma_opt=1.0`, `zero_anchor_relax=True`, `cosine_lr=True`:** Loai bay No Nhiet Lien Option & buoc nhay tai Iter 0.\n"
         "- **Outputs in `/kaggle/working/`:** `hierarchical_ppo_weights.json`, `rl_train_log.txt`, `rl_val_details.csv`, `rl_option_decisions_val.csv`, `rl_snapshot_decisions.csv`.\n"
     )
 
@@ -225,11 +230,11 @@ def build_train_ppo_notebook(version: str = "crown_v6") -> dict:
         "CODE_DIR = Path('/tmp/sbc_ppo') if Path('/kaggle/working').exists() else (Path(tempfile.gettempdir()) / 'sbc_ppo')\n"
         "CODE_DIR.mkdir(parents=True, exist_ok=True)\n\n"
         f"{write_lines}\n\n"
-        "print('OK: Crown v4 + Crown v5 + Crown v6 + SMDP Options v4 modules written to', CODE_DIR)\n"
+        f"print('OK: Crown v4 + Crown v5 + Crown v6 + {arch} modules written to', CODE_DIR)\n"
     )
 
     cell2_source = (
-        f"# Cell 2: Train Phase-Factored SMDP Options v4 tren nen {base_pol}\n"
+        f"# Cell 2: Train Phase-Factored SMDP Options ({arch}) tren nen {base_pol}\n"
         "import json, os, sys, subprocess, tempfile\n"
         "from pathlib import Path\n\n"
         "os.environ.setdefault('WRAPT_DISABLE_EXTENSIONS', 'true')\n"
@@ -274,6 +279,10 @@ def build_train_ppo_notebook(version: str = "crown_v6") -> dict:
         "    split_mode='building_fold',\n"
         "    fold_id=1,\n"
         f"    base_policy={base_pol!r},\n"
+        f"    arch={arch!r},\n"
+        "    zero_baseline=True,\n"
+        "    climate_balance=True,\n"
+        "    cosine_lr=True,\n"
         "    out_weights=OUT_WEIGHTS,\n"
         ")\n"
         f"print(f'DONE | base({base_pol})={{base_val:.4f}} | best_rl={{best_val:.4f}} | gain={{best_val - base_val:+.4f}}')\n"
@@ -318,9 +327,9 @@ def build_verify_snapshot_notebook(version: str = "crown_v6") -> dict:
     base_pol = "crown_v5" if is_v5 else "crown_v6"
     csv_out = "smdp_v5_snapshot_oracle.csv" if is_v5 else "smdp_v6_snapshot_oracle.csv"
     title_hdr = (
-        "`Crown v4` + `Crown v5 (H1b)` + `SMDP Options v4`"
+        "`Crown v4` + `Crown v5 (H1b)` + `SMDP Options v5/v4`"
         if is_v5
-        else "`Crown v6` (`Thermal OccSense`) + `Crown v5 (H1b)` + `Crown v4` + `SMDP Options v4`"
+        else "`Crown v6` (`Thermal OccSense`) + `Crown v5 (H1b)` + `Crown v4` + `SMDP Options v5/v4`"
     )
 
     all_mods = EMBED_MODULES + VERIFY_EXTRA_MODULES
@@ -330,7 +339,7 @@ def build_verify_snapshot_notebook(version: str = "crown_v6") -> dict:
         f"# Unified Snapshot Audit: {title_hdr}\n"
         "Notebook chạy trên **Kaggle CPU (4 cores, 0 GPU)** để kiểm chứng nhánh kết hợp:\n"
         f"1. **Cell 2 (~3 phút) — `{fn_name}` (`{csv_out}`):**\n"
-        "   - Đo trực tiếp chênh lệch so với `Crown v4` / `Crown v5` và quét toàn bộ **SMDP Options v4** qua đủ 5 khí hậu (`atlanta_2`, `fairbanks_2`, `denver_2`, `phoenix_3`, `singapore_4`), tách rõ **`d_win`** (trong cửa sổ) và **`d_debt`** (nợ nhiệt / hoàn trả ở pha kế tiếp trong cùng ngày).\n"
+        "   - Đo trực tiếp chênh lệch so với `Crown v4` / `Crown v5` và quét toàn bộ **SMDP Options v5/v4** qua đủ 5 khí hậu (`atlanta_2`, `fairbanks_2`, `denver_2`, `phoenix_3`, `singapore_4`), tách rõ **`d_win`** (trong cửa sổ) và **`d_debt`** (nợ nhiệt / hoàn trả ở pha kế tiếp trong cùng ngày).\n"
         "   - Tự động chấm thêm `hierarchical_ppo_weights.json` nếu attach kèm Input Dataset.\n"
         f"2. **Cell 3 (~3 phút, tùy chọn) — 6-Position Fine Snapshot RL Oracle Grid trên `{base_pol}` (`48` bước = `4h`).**\n"
         "3. **Cell 4 (~18 phút, tùy chọn) — Full 2,016-Step 8-Scenario Ablation & Leak Map (`nextgen_crown_v4` vs `nextgen_crown_v5` vs `nextgen_crown_v6`).**\n"
@@ -373,11 +382,11 @@ def build_verify_snapshot_notebook(version: str = "crown_v6") -> dict:
         "        sys.path.insert(0, p)\n"
         "OUT_DIR = Path('/kaggle/working') if Path('/kaggle/working').exists() else Path.cwd()\n"
         "N_WORKERS = min(4, multiprocessing.cpu_count())\n"
-        f"print(f'OK: Unified {base_pol} + SMDP v4 Verifier ready in {{CODE_DIR}} | DATA_ROOT={{DATA_ROOT}} | N_WORKERS={{N_WORKERS}}')\n"
+        f"print(f'OK: Unified {base_pol} + SMDP Verifier ready in {{CODE_DIR}} | DATA_ROOT={{DATA_ROOT}} | N_WORKERS={{N_WORKERS}}')\n"
     )
 
     cell2_source = (
-        f"# Cell 2 (~3 phut): Unified {base_pol} + SMDP Options v4 Snapshot Audit\n"
+        f"# Cell 2 (~3 phut): Unified {base_pol} + SMDP Options Snapshot Audit\n"
         f"from crown_v4_verifier import {fn_name}\n\n"
         f"df_smdp = {fn_name}(\n"
         "    code_dir=CODE_DIR,\n"
@@ -403,12 +412,13 @@ def build_verify_snapshot_notebook(version: str = "crown_v6") -> dict:
     )
 
     cell4_source = (
-        "# Cell 4 (~18 phut, tuy chon): Full 2,016-Step 8-Phase Leak Map & Crown v4 vs Crown v5 vs Crown v6 Ablation\n"
+        "# Cell 4 (~18 phut, tuy chon): Full 2,016-Step 8-Scenario Leak Map & Crown v4 vs v5 vs v6 Ablation\n"
         "from crown_v4_verifier import run_part1_leak_and_ablation\n\n"
         "df_scen, df_phase = run_part1_leak_and_ablation(\n"
         "    code_dir=CODE_DIR,\n"
         "    data_root=DATA_ROOT,\n"
         "    out_dir=OUT_DIR,\n"
+        "    candidates=['nextgen_crown_v4', 'v4_plus_occsense', 'v4_plus_mp2', 'v4_plus_modestep', 'nextgen_crown_v5', 'nextgen_crown_v6', 'crown_v6_full'],\n"
         "    n_steps=2016,\n"
         "    n_workers=N_WORKERS,\n"
         ")\n"
@@ -438,6 +448,271 @@ def build_verify_snapshot_notebook(version: str = "crown_v6") -> dict:
     }
 
 
+def build_ablation_cpu_notebook() -> dict:
+    """CPU Notebook: Full 10-Scenario Fold-1 Base Component & `v6 -> v4` Transfer Ablation."""
+    all_mods = EMBED_MODULES + VERIFY_EXTRA_MODULES
+    srcs = {m: _read_mod(m) for m in all_mods}
+
+    md_source = (
+        "# Ablation Suite (CPU 4 cores): Base Physics (`v4` vs `v4 + v6 modules` vs `v5` vs `v6` vs `crown_v6_full`)\n\n"
+        "Notebook đánh giá **7 biến thể vật lý** trên đúng **10 kịch bản Validation Unseen (`Fold-1`, 2.016 bước = 7 ngày)** "
+        "cùng tập với quá trình RL training để trả lời dứt điểm:\n"
+        "1. `nextgen_crown_v4` (Public LB 0.00971) vs `nextgen_crown_v5` (`+ H1b`).\n"
+        "2. Tư tưởng của **`v6` / `nmindui`** áp trực tiếp lên **`v4` cũ** có giúp gì không (`v4_plus_occsense`, `v4_plus_mp2`, `v4_plus_modestep`)?\n"
+        "3. Kết hợp đầy đủ `nextgen_crown_v6` (`v5 + OccSense`) vs `crown_v6_full` (`v5 + OccSense + MP2 + ModeStep`) khác gì?\n\n"
+        "- **Outputs in `/kaggle/working/`:** `ablation_base_fold1_ablation_summary.csv`, `ablation_base_fold1_ablation_scenarios.csv`, `ablation_base_fold1_phase_leaks.csv`, `smdp_v6_snapshot_oracle.csv`.\n"
+    )
+
+    write_lines = "\n".join(
+        f"(CODE_DIR / {m!r}).write_text({srcs[m]!r}, encoding='utf-8')" for m in all_mods
+    )
+    cell1_source = (
+        "# Cell 1: Ghi toan bo module + crown_v4_verifier.py vao /tmp/sbc_ablate\n"
+        "import os, sys, subprocess, tempfile, multiprocessing\n"
+        "from pathlib import Path\n"
+        "os.environ.setdefault('WRAPT_DISABLE_EXTENSIONS', 'true')\n"
+        "try:\n"
+        "    import gin\n"
+        "except ImportError:\n"
+        "    subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q', 'gin-config'])\n"
+        "    import gin\n"
+        "CODE_DIR = Path('/tmp/sbc_ablate') if Path('/kaggle/working').exists() else (Path(tempfile.gettempdir()) / 'sbc_ablate')\n"
+        "CODE_DIR.mkdir(parents=True, exist_ok=True)\n\n"
+        f"{write_lines}\n\n"
+        "DATA_ROOT = None\n"
+        "for cand in [\n"
+        "    Path('/kaggle/input/competitions/neurips-2026-smart-buildings'),\n"
+        "    Path('/kaggle/input/neurips-2026-smart-buildings'),\n"
+        "    Path('/kaggle/input/smart-buildings-competition'),\n"
+        "    Path.cwd(),\n"
+        "]:\n"
+        "    if cand.exists() and (cand / 'smart_buildings' / 'training_scenarios').exists():\n"
+        "        DATA_ROOT = cand\n"
+        "        break\n"
+        "if DATA_ROOT is None and Path('/kaggle/input').exists():\n"
+        "    for hit in sorted(Path('/kaggle/input').rglob('smart_buildings')):\n"
+        "        if hit.is_dir() and (hit / 'training_scenarios').exists():\n"
+        "            DATA_ROOT = hit.parent\n"
+        "            break\n"
+        "assert DATA_ROOT is not None, 'Khong tim thay smart_buildings/training_scenarios! Hay attach competition vao Input.'\n"
+        "for p in [str(DATA_ROOT), str(CODE_DIR)]:\n"
+        "    if p not in sys.path:\n"
+        "        sys.path.insert(0, p)\n"
+        "OUT_DIR = Path('/kaggle/working') if Path('/kaggle/working').exists() else Path.cwd()\n"
+        "N_WORKERS = min(4, multiprocessing.cpu_count())\n"
+        "print(f'OK: Base/Transfer Ablation ready | DATA_ROOT={DATA_ROOT} | N_WORKERS={N_WORKERS}')\n"
+    )
+
+    cell2_source = (
+        "# Cell 2 (~1.5-2h CPU): Fold-1 10-Scenario 7-Day Full Base & v6->v4 Transfer Ablation\n"
+        "from crown_v4_verifier import run_part1_leak_and_ablation\n\n"
+        "CANDIDATES_TO_RUN = [\n"
+        "    'nextgen_crown_v4',   # Public LB 0.00971 baseline\n"
+        "    'v4_plus_occsense',   # Crown v4 + chi rieng Thermal OccSense cua v6\n"
+        "    'v4_plus_mp2',        # Crown v4 + chi rieng Multi-Pressure 2-level cua nmindui/v6\n"
+        "    'v4_plus_modestep',   # Crown v4 + chi rieng ModeStep 06:00/19:00 isolation\n"
+        "    'nextgen_crown_v5',   # Crown v4 + H1b adaptive cold-start\n"
+        "    'nextgen_crown_v6',   # Crown v5 + Thermal OccSense\n"
+        "    'crown_v6_full',      # Crown v6 + MP2 + ModeStep\n"
+        "]\n"
+        "df_scen, df_phase = run_part1_leak_and_ablation(\n"
+        "    code_dir=CODE_DIR,\n"
+        "    data_root=DATA_ROOT,\n"
+        "    out_dir=OUT_DIR,\n"
+        "    scenarios='fold1',\n"
+        "    candidates=CANDIDATES_TO_RUN,\n"
+        "    n_steps=2016,\n"
+        "    n_workers=N_WORKERS,\n"
+        "    fold_id=1,\n"
+        "    out_prefix='ablation_base_fold1',\n"
+        ")\n"
+    )
+
+    cell3_source = (
+        "# Cell 3 (~3 phut, tuy chon): Unified SMDP Snapshot Oracle (5 khi hau)\n"
+        "from crown_v4_verifier import run_smdp_v6_snapshot_audit\n\n"
+        "df_snap = run_smdp_v6_snapshot_audit(\n"
+        "    code_dir=CODE_DIR,\n"
+        "    data_root=DATA_ROOT,\n"
+        "    out_dir=OUT_DIR,\n"
+        "    rollout_steps=1440,\n"
+        "    n_workers=N_WORKERS,\n"
+        ")\n"
+    )
+
+    return {
+        "cells": [
+            {"cell_type": "markdown", "id": "md_intro", "metadata": {}, "source": _lines(md_source)},
+            {"cell_type": "code", "execution_count": None, "id": "code_setup_mods", "metadata": {}, "outputs": [], "source": _lines(cell1_source)},
+            {"cell_type": "code", "execution_count": None, "id": "code_base_ablation", "metadata": {}, "outputs": [], "source": _lines(cell2_source)},
+            {"cell_type": "code", "execution_count": None, "id": "code_snap_audit", "metadata": {}, "outputs": [], "source": _lines(cell3_source)},
+        ],
+        "metadata": {
+            "kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
+            "language_info": {"name": "python", "version": "3.12.0"},
+            "kaggle": {
+                "accelerator": "none",
+                "isGpuEnabled": False,
+                "isInternetEnabled": False,
+                "language": "python",
+                "sourceType": "notebook",
+            },
+        },
+        "nbformat": 4,
+        "nbformat_minor": 5,
+    }
+
+
+def build_ablation_rl_notebook() -> dict:
+    """GPU Notebook: Multi-Case RL Algorithm (`smdp_options_v4` vs `v5`) & Base-Pairing (`v4`/`v5`/`v6`) Ablation."""
+    srcs = {m: _read_mod(m) for m in EMBED_MODULES}
+
+    md_source = (
+        "# RL Multi-Case Ablation Suite (GPU): Thuật Toán Học `smdp_options_v5` × Đổi Base (`v4` vs `v5` vs `v6`)\n\n"
+        "Chạy tuần tự **4 trường hợp thực nghiệm khoa học** trên cùng `Fold-1` (20 Train / 10 Unseen Val Scenarios, 2.016 bước) "
+        "có **dùng lại Base Cache (`val_base_map`/`trn_base_map`)** để tiết kiệm ~30 phút:\n\n"
+        "| Case | Base Policy | RL Arch & Cải Thiện Thuật Toán | Mục tiêu kiểm chứng |\n"
+        "|---|---|---|---|\n"
+        "| `1_RL_v4_1_on_CrownV4` | `crown_v4` | `smdp_options_v4` + **Zero-Baseline RMS + Climate Balance + Cosine LR** | Đo riêng hiệu quả sửa credit/baseline trên nền v4 cũ |\n"
+        "| `2_RL_v5_on_CrownV4` | `crown_v4` | `smdp_options_v5` (tách `o1_day1`/`o1_lrn` + POMDP `Occ`/`Noise` + `comfort_guard`) | Đo hiệu quả đưa tư tưởng v6 vào kiến trúc học RL trên nền v4 |\n"
+        "| `3_RL_v5_on_CrownV5` | `crown_v5` (`+H1b`) | `smdp_options_v5` | Đổi base sang v5 có thắng RL tự học trên v4 không? |\n"
+        "| `4_RL_v5_on_CrownV6` | `crown_v6` (`+OccSense`) | `smdp_options_v5` | Base v6 (OccSense) + RL v5 (POMDP+Guard) có cộng hưởng tối đa? |\n\n"
+        "- **Outputs in `/kaggle/working/`:** `ablation_rl_summary.csv`, `hierarchical_ppo_weights.json` (bản tốt nhất), `best_ablation_meta.json`, và thư mục từng case trong `ablation_cases/`.\n"
+    )
+
+    write_lines = "\n".join(
+        f"(CODE_DIR / {m!r}).write_text({srcs[m]!r}, encoding='utf-8')" for m in EMBED_MODULES
+    )
+    cell1_source = (
+        "# Cell 1: Ghi toan bo 8 module vao /tmp/sbc_rl_ablate\n"
+        "import tempfile\n"
+        "from pathlib import Path\n\n"
+        "CODE_DIR = Path('/tmp/sbc_rl_ablate') if Path('/kaggle/working').exists() else (Path(tempfile.gettempdir()) / 'sbc_rl_ablate')\n"
+        "CODE_DIR.mkdir(parents=True, exist_ok=True)\n\n"
+        f"{write_lines}\n\n"
+        "print('OK: RL Multi-Case Ablation modules written to', CODE_DIR)\n"
+    )
+
+    cell2_source = (
+        "# Cell 2 (~5-6h GPU): Chay 4 Case RL Ablation co dung chung Base Cache\n"
+        "import json, os, sys, subprocess, tempfile\n"
+        "from pathlib import Path\n\n"
+        "os.environ.setdefault('WRAPT_DISABLE_EXTENSIONS', 'true')\n"
+        "try:\n"
+        "    import gin\n"
+        "except ImportError:\n"
+        "    subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q', 'gin-config'])\n"
+        "    import gin\n\n"
+        "CODE_DIR = Path('/tmp/sbc_rl_ablate') if Path('/kaggle/working').exists() else (Path(tempfile.gettempdir()) / 'sbc_rl_ablate')\n"
+        "OUT_DIR = Path('/kaggle/working') if Path('/kaggle/working').exists() else Path.cwd()\n\n"
+        "DATA_ROOT = None\n"
+        "for cand in [\n"
+        "    Path('/kaggle/input/competitions/neurips-2026-smart-buildings'),\n"
+        "    Path('/kaggle/input/neurips-2026-smart-buildings'),\n"
+        "    Path('/kaggle/input/smart-buildings-competition'),\n"
+        "    Path.cwd(),\n"
+        "]:\n"
+        "    if cand.exists() and (cand / 'smart_buildings' / 'training_scenarios').exists():\n"
+        "        DATA_ROOT = cand\n"
+        "        break\n"
+        "if DATA_ROOT is None and Path('/kaggle/input').exists():\n"
+        "    for hit in sorted(Path('/kaggle/input').rglob('smart_buildings')):\n"
+        "        if hit.is_dir() and (hit / 'training_scenarios').exists():\n"
+        "            DATA_ROOT = hit.parent\n"
+        "            break\n"
+        "assert DATA_ROOT is not None, 'Khong tim thay smart_buildings/training_scenarios! Hay attach competition vao Input.'\n\n"
+        "for p in [str(DATA_ROOT), str(CODE_DIR)]:\n"
+        "    if p not in sys.path:\n"
+        "        sys.path.insert(0, p)\n\n"
+        "from hierarchical_residual_ppo import run_rl_ablation_suite\n\n"
+        "CASES_TO_RUN = [\n"
+        "    {\n"
+        "        'name': '1_RL_v4_1_on_CrownV4',\n"
+        "        'base_policy': 'crown_v4',\n"
+        "        'arch': 'smdp_options_v4',\n"
+        "        'zero_baseline': True,\n"
+        "        'climate_balance': True,\n"
+        "        'cosine_lr': True,\n"
+        "        'note': 'Legacy v4 arch + Zero-Baseline RMS + Climate Balance on Crown v4',\n"
+        "    },\n"
+        "    {\n"
+        "        'name': '2_RL_v5_on_CrownV4',\n"
+        "        'base_policy': 'crown_v4',\n"
+        "        'arch': 'smdp_options_v5',\n"
+        "        'zero_baseline': True,\n"
+        "        'climate_balance': True,\n"
+        "        'cosine_lr': True,\n"
+        "        'note': 'SMDP v5 (split o1 + POMDP Occ/Noise + guard) on Crown v4 (cached base)',\n"
+        "    },\n"
+        "    {\n"
+        "        'name': '3_RL_v5_on_CrownV5',\n"
+        "        'base_policy': 'crown_v5',\n"
+        "        'arch': 'smdp_options_v5',\n"
+        "        'zero_baseline': True,\n"
+        "        'climate_balance': True,\n"
+        "        'cosine_lr': True,\n"
+        "        'note': 'SMDP v5 paired with Crown v5 (v4 + H1b adaptive cold-start)',\n"
+        "    },\n"
+        "    {\n"
+        "        'name': '4_RL_v5_on_CrownV6',\n"
+        "        'base_policy': 'crown_v6',\n"
+        "        'arch': 'smdp_options_v5',\n"
+        "        'zero_baseline': True,\n"
+        "        'climate_balance': True,\n"
+        "        'cosine_lr': True,\n"
+        "        'note': 'SMDP v5 paired with Crown v6 (v5 + Thermal OccSense)',\n"
+        "    },\n"
+        "]\n\n"
+        "df_ablation = run_rl_ablation_suite(\n"
+        "    repo_dir=CODE_DIR,\n"
+        "    data_root=DATA_ROOT,\n"
+        "    out_dir=OUT_DIR,\n"
+        "    cases=CASES_TO_RUN,\n"
+        "    n_iters=8,\n"
+        "    n_workers=4,\n"
+        "    batch_scenarios=10,\n"
+        "    n_steps=2016,\n"
+        "    train_steps=1080,\n"
+        "    lr=2.5e-3,\n"
+        "    fold_id=1,\n"
+        "    seed=42,\n"
+        ")\n"
+    )
+
+    cell3_source = (
+        "# Cell 3: Hien thi bang tong hop & danh sach file ket qua trong /kaggle/working\n"
+        "import pandas as pd\n"
+        "summary_p = OUT_DIR / 'ablation_rl_summary.csv'\n"
+        "if summary_p.exists():\n"
+        "    display(pd.read_csv(summary_p))\n"
+        "for fp in sorted(OUT_DIR.rglob('*')):\n"
+        "    if fp.is_file():\n"
+        "        print(f'{fp.relative_to(OUT_DIR)} ({fp.stat().st_size:,} bytes)')\n"
+    )
+
+    return {
+        "cells": [
+            {"cell_type": "markdown", "id": "md_intro", "metadata": {}, "source": _lines(md_source)},
+            {"cell_type": "code", "execution_count": None, "id": "code_write_mods", "metadata": {}, "outputs": [], "source": _lines(cell1_source)},
+            {"cell_type": "code", "execution_count": None, "id": "code_run_ablation", "metadata": {}, "outputs": [], "source": _lines(cell2_source)},
+            {"cell_type": "code", "execution_count": None, "id": "code_summary", "metadata": {}, "outputs": [], "source": _lines(cell3_source)},
+        ],
+        "metadata": {
+            "kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
+            "language_info": {"name": "python", "version": "3.12.0"},
+            "kaggle": {
+                "accelerator": "gpu",
+                "isGpuEnabled": True,
+                "isInternetEnabled": True,
+                "language": "python",
+                "sourceType": "notebook",
+            },
+        },
+        "nbformat": 4,
+        "nbformat_minor": 5,
+    }
+
+
 def _write_nb(nb: dict, fname: str):
     p = ROOT / fname
     p.write_text(json.dumps(nb, indent=1, ensure_ascii=False), encoding="utf-8")
@@ -445,24 +720,28 @@ def _write_nb(nb: dict, fname: str):
 
 
 def main():
-    # --- Suite 1: Crown v4 + Crown v5 (H1b) + SMDP Options v4 ---
+    # --- Suite 1: Crown v4 + Crown v5 (H1b) + SMDP Options v5 ---
     _write_nb(build_verify_snapshot_notebook("crown_v5"), "verify_crown_v5_and_smdp_snapshots_kaggle.ipynb")
-    _write_nb(build_train_ppo_notebook("crown_v5"), "run_hierarchical_ppo_crown_v5_kaggle.ipynb")
+    _write_nb(build_train_ppo_notebook("crown_v5", arch="smdp_options_v5"), "run_hierarchical_ppo_crown_v5_kaggle.ipynb")
     _write_nb(build_submit_notebook("crown_v5"), "submit_nextgen_crown_v5_inference_only.ipynb")
 
-    # --- Suite 2: Crown v6 (Thermal OccSense) + Crown v5 + Crown v4 + SMDP Options v4 ---
+    # --- Suite 2: Crown v6 (Thermal OccSense) + Crown v5 + Crown v4 + SMDP Options v5 ---
     nb_ver_v6 = build_verify_snapshot_notebook("crown_v6")
-    nb_trn_v6 = build_train_ppo_notebook("crown_v6")
+    nb_trn_v6 = build_train_ppo_notebook("crown_v6", arch="smdp_options_v5")
     nb_sub_v6 = build_submit_notebook("crown_v6")
 
     _write_nb(nb_ver_v6, "verify_crown_v6_and_smdp_snapshots_kaggle.ipynb")
     _write_nb(nb_trn_v6, "run_hierarchical_ppo_crown_v6_kaggle.ipynb")
     _write_nb(nb_sub_v6, "submit_nextgen_crown_v6_inference_only.ipynb")
 
-    # Keep canonical root filenames synchronized to latest Crown v6 + SMDP v4
+    # Keep canonical root filenames synchronized to latest Crown v6 + SMDP v5
     _write_nb(nb_ver_v6, "verify_crown_v4_and_rl_snapshots_kaggle.ipynb")
     _write_nb(nb_trn_v6, "run_hierarchical_ppo_kaggle.ipynb")
     _write_nb(nb_sub_v6, "submit_nextgen_crown_v4_inference_only.ipynb")
+
+    # --- Suite 3: Complete Multi-Case Scientific Ablations (CPU Base/Transfer + GPU RL) ---
+    _write_nb(build_ablation_cpu_notebook(), "verify_ablation_all_cases_kaggle.ipynb")
+    _write_nb(build_ablation_rl_notebook(), "run_rl_smdp_v5_ablation_kaggle.ipynb")
 
 
 if __name__ == "__main__":

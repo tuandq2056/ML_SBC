@@ -195,6 +195,8 @@ class NextGenCrownV4Policy(NextGenApexV3CleanBasePolicy):
         self._last_low: np.ndarray | None = None
         self._last_pump_dp = 0.0
         self.rl_ahu_relax_k = np.zeros(max(self.num_ahus, 1), dtype=float)
+        self.rl_comfort_guard_k = np.zeros(max(self.num_ahus, 1), dtype=float)
+        self._cur_noise_mad = 0.05
         if self._c5_gain_enabled and bool(self.parameters.get("c5_theta5_only", True)):
             ratio = float(self.parameters.get("adaptive_response_scale", 0.80)) / max(
                 float(self.parameters.get("response_scale", 0.75)), 1e-6
@@ -207,21 +209,29 @@ class NextGenCrownV4Policy(NextGenApexV3CleanBasePolicy):
                 self.arx_theta[:, 3] *= ratio
                 self.arx_prior = self.arx_theta[:, 5].copy()
 
-    def set_rl_macro_action(self, plant_action_2d, ahu_band_actions=None, ahu_relax_actions=None):
-        """Apply bounded hierarchical RL residuals (supports both legacy band shift and positive-Oracle margin/EOD relax)."""
+    def set_rl_macro_action(
+        self,
+        plant_action_2d,
+        ahu_band_actions=None,
+        ahu_relax_actions=None,
+        ahu_guard_actions=None,
+    ):
+        """Apply bounded hierarchical RL residuals (precond, tank, relax, and noise-adaptive comfort guard)."""
         super().set_rl_macro_action(plant_action_2d, ahu_band_actions=ahu_band_actions)
-        if ahu_relax_actions is not None:
-            ar = np.clip(np.asarray(ahu_relax_actions, dtype=float).reshape(-1), 0.0, 1.0)
-            if ar.size == self.num_ahus:
-                self.rl_ahu_relax_k = ar
-            elif ar.size == 1:
-                self.rl_ahu_relax_k = np.full(max(self.num_ahus, 1), float(ar[0]), dtype=float)
-            elif ar.size > 0:
-                self.rl_ahu_relax_k = np.full(max(self.num_ahus, 1), float(np.mean(ar)), dtype=float)
+        n_a = max(self.num_ahus, 1)
+        for attr, arr_in in (("rl_ahu_relax_k", ahu_relax_actions), ("rl_comfort_guard_k", ahu_guard_actions)):
+            if arr_in is not None:
+                ar = np.clip(np.asarray(arr_in, dtype=float).reshape(-1), 0.0, 1.0)
+                if ar.size == self.num_ahus:
+                    setattr(self, attr, ar)
+                elif ar.size == 1:
+                    setattr(self, attr, np.full(n_a, float(ar[0]), dtype=float))
+                elif ar.size > 0:
+                    setattr(self, attr, np.full(n_a, float(np.mean(ar)), dtype=float))
+                else:
+                    setattr(self, attr, np.zeros(n_a, dtype=float))
             else:
-                self.rl_ahu_relax_k = np.zeros(max(self.num_ahus, 1), dtype=float)
-        else:
-            self.rl_ahu_relax_k = np.zeros(max(self.num_ahus, 1), dtype=float)
+                setattr(self, attr, np.zeros(n_a, dtype=float))
 
     # ------------------------------------------------------------------
     # [C5b] Vacancy confirmation horizon
@@ -602,9 +612,14 @@ class NextGenCrownV4Policy(NextGenApexV3CleanBasePolicy):
             ) / (1.0 + gain * applied["conductance"])
 
             base_err = np.where(np.isfinite(observed - base_pred), np.minimum(np.abs(observed - base_pred), 2.0), 2.0)
-            aug_err = np.where(np.isfinite(observed - aug_pred), np.minimum(np.abs(observed - aug_pred), 2.0), 2.0)
+            aug_diff = observed - aug_pred
+            aug_err = np.where(np.isfinite(aug_diff), np.minimum(np.abs(aug_diff), 2.0), 2.0)
             self._ol_base_err = 0.94 * self._ol_base_err + 0.06 * base_err
             self._ol_aug_err = 0.94 * self._ol_aug_err + 0.06 * aug_err
+            fin_d = aug_diff[np.isfinite(aug_diff)]
+            if fin_d.size >= 3:
+                cur_mad = float(1.4826 * np.median(np.abs(fin_d - float(np.median(fin_d)))))
+                self._cur_noise_mad = 0.90 * float(getattr(self, "_cur_noise_mad", 0.05)) + 0.10 * min(cur_mad, 1.0)
 
             target = (observed - base_pred) * (1.0 + gain * applied["conductance"])
             valid = np.isfinite(target) & np.isfinite(self._ol_prev_feat).all(axis=1) & (np.abs(target) <= 2.5)
@@ -1020,6 +1035,35 @@ class NextGenCrownV4Policy(NextGenApexV3CleanBasePolicy):
                         if allow_low_relax:
                             lo_g = low[grp]
                             low[grp] = np.where(cz, np.maximum(cb_lo + 0.006, lo_g - dk), lo_g)
+
+        # Noise-adaptive RL comfort safety guard (0.045 K max shrink inside deadband, inspired by nmindui margin)
+        if (
+            mode
+            and not getattr(self, "_cur_step_empty_relaxed", False)
+            and np.any(self.rl_comfort_guard_k > 1e-6)
+        ):
+            low = low.copy()
+            high = high.copy()
+            rel_z = getattr(self, "_occ_active_released", None)
+            has_rel = rel_z is not None and len(rel_z) == self.n_zones and bool(np.any(rel_z))
+            recovery = max(1.0, float(self.parameters.get("recovery_steps", 1.0)))
+            for ahu_i, grp in enumerate(self.groups):
+                if not grp.size or ahu_i >= self.rl_comfort_guard_k.size:
+                    continue
+                u_g = float(self.rl_comfort_guard_k[ahu_i])
+                if u_g <= 1e-6:
+                    continue
+                occ_mask_g = (~rel_z[grp]) if has_rel else np.ones(grp.size, dtype=bool)
+                if not np.any(occ_mask_g):
+                    continue
+                dk_g = 0.045 * u_g
+                room = np.maximum(0.5 * (high[grp] - low[grp] - 0.10), 0.0)
+                sh = np.where(occ_mask_g, np.minimum(dk_g, room), 0.0)
+                t_g = temperature[grp]
+                raw_lo = low[grp] + sh
+                raw_hi = high[grp] - sh
+                low[grp] = np.minimum(raw_lo, t_g + np.maximum((raw_lo - t_g) / recovery, 0.0))
+                high[grp] = np.maximum(raw_hi, t_g - np.maximum((t_g - raw_hi) / recovery, 0.0))
 
         return low, high, mode
 
