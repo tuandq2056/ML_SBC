@@ -209,14 +209,14 @@ def build_train_ppo_notebook(version: str = "crown_v6", arch: str = "smdp_option
     srcs = {m: _read_mod(m) for m in EMBED_MODULES}
 
     md_source = (
-        f"# Train Phase-Factored Semi-MDP Options (`{arch}`) on {title_ver}\n\n"
-        f"- **Base Policy:** `base_policy={base_pol!r}` | **SMDP Arch:** `{arch}`.\n"
-        "- **Cai thien Thuat Toan & Tu Tuong `v6` vao RL:**\n"
-        "  1. **`zero_baseline=True`:** Dung thang RMS cua Paired Control-Variate `w_i * dG_i / RMS(w*dG)` (giu nguyen dau am/duong, khong tru batch mean).\n"
-        "  2. **`climate_balance=True`:** Can bang quy mo loi/lo giua Fairbanks (`+-0.20`) va Singapore/Phoenix (`+-0.002`) bang `1/sqrt(scen_rms)`.\n"
-        "  3. **Tach head `o1_day1` vs `o1_lrn`:** Khoi dong lanh ngay 1 khong lam nhieu cac ngay sau khi CtrlY da hoc.\n"
-        "  4. **POMDP Context + Kenh `comfort_guard`:** Nhan `occ_ratio`, `v6_released_frac`, `noise_mad`, `building_scale` va hoc bo siet deadband khi nhieu cao (`<= 0.045 K`).\n"
-        "  5. **`gamma_opt=1.0`, `zero_anchor_relax=True`, `cosine_lr=True`:** Loai bay No Nhiet Lien Option & buoc nhay tai Iter 0.\n"
+        f"# Train Phase-Factored Semi-MDP Options (`{arch}` Ban Mo Khoa) on {title_ver}\n\n"
+        f"- **Base Policy (Co Dinh):** `base_policy={base_pol!r}` | **SMDP Arch:** `{arch}`.\n"
+        "- **5 Nut Chinh Mo Khoa RL Tren Nen Crown v6:**\n"
+        "  1. **Khoa `o1_day1` (`mask=0`) + Bo `o2_tank` (`mask=0`):** Chan dut ho sut `-0.27` tai `fairbanks_2` & nhieu xuyen kenh o `O2`.\n"
+        "  2. **Mo `o1_lrn` (`not is_mon`, `train_steps=1368`, dai `[-0.35h, +0.15h]`):** Giai cuu `buf(o1_lrn)=0` & cho `OccSense` co du mau chieu.\n"
+        "  3. **No`RELAX_PRIOR=-1.6`, `GUARD_PRIOR=-1.8`, `sig_rel=1.35->0.60`:** Giam vung chet 50%, van bao toan `0.000000` tai `Iter 0`.\n"
+        "  4. **`beta_anchor=0.015`, `kl_stop=0.035`, `gamma_opt=0.35`:** Cho phep RL buoc toi vung Oracle & giam phuong sai cuoi ngay.\n"
+        "  5. **`zero_baseline=True`, `climate_balance=True`, `cosine_lr=True`:** Giu nguyen dau loi/lo thuc & can bang khi hau.\n"
         "- **Outputs in `/kaggle/working/`:** `hierarchical_ppo_weights.json`, `rl_train_log.txt`, `rl_val_details.csv`, `rl_option_decisions_val.csv`, `rl_snapshot_decisions.csv`.\n"
     )
 
@@ -230,11 +230,11 @@ def build_train_ppo_notebook(version: str = "crown_v6", arch: str = "smdp_option
         "CODE_DIR = Path('/tmp/sbc_ppo') if Path('/kaggle/working').exists() else (Path(tempfile.gettempdir()) / 'sbc_ppo')\n"
         "CODE_DIR.mkdir(parents=True, exist_ok=True)\n\n"
         f"{write_lines}\n\n"
-        f"print('OK: Crown v4 + Crown v5 + Crown v6 + {arch} modules written to', CODE_DIR)\n"
+        f"print('OK: Crown v4 + Crown v5 + Crown v6 + {arch} (unlocked) modules written to', CODE_DIR)\n"
     )
 
     cell2_source = (
-        f"# Cell 2: Train Phase-Factored SMDP Options ({arch}) tren nen {base_pol}\n"
+        f"# Cell 2: Train Phase-Factored SMDP Options ({arch} Mo Khoa) tren nen {base_pol}\n"
         "import json, os, sys, subprocess, tempfile\n"
         "from pathlib import Path\n\n"
         "os.environ.setdefault('WRAPT_DISABLE_EXTENSIONS', 'true')\n"
@@ -269,12 +269,15 @@ def build_train_ppo_notebook(version: str = "crown_v6", arch: str = "smdp_option
         "best_val, base_val = train_hierarchical_ppo(\n"
         "    repo_dir=CODE_DIR,\n"
         "    data_root=DATA_ROOT,\n"
-        "    n_iters=12,\n"
+        "    n_iters=10,\n"
         "    n_workers=4,\n"
         "    batch_scenarios=10,  # Alternating complementary halves -> 100% of 20 train scens in every 2-iter GePPO window\n"
         "    n_steps=2016,\n"
-        "    train_steps=1080,    # Sun 06:00 -> Wed 24:00 Midnight (Full Sunday + 3 complete Weekdays)\n"
+        "    train_steps=1368,    # Sun 06:00 -> Thu 24:00 Midnight (Sun + Mon + Tue + Wed + Thu -> o1_lrn & OccSense calibrated)\n"
         "    lr=2.5e-3,\n"
+        "    gamma_opt=0.35,\n"
+        "    beta_anchor=0.015,\n"
+        "    kl_stop=0.035,\n"
         "    ppo_epochs=8,\n"
         "    split_mode='building_fold',\n"
         "    fold_id=1,\n"
