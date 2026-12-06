@@ -745,3 +745,91 @@ def test_crown_v6_occ_sensing_smdp_synergy_and_zero_init_parity(env_and_meta):
         p_v6._ensure_occ_sensed(bad_obs)
         assert p_v6._occ_sense_dead is True
         assert not np.any(p_v6._occ_active_released)
+
+
+def test_crown_v6_smdp_v5_parity_and_auto_embedded_submit_notebook(env_and_meta):
+    env, meta = env_and_meta
+    w_v5_id = make_zero_init_smdp_weights(seed=17, arch="smdp_options_v5")
+    w_v5_anc = make_zero_init_smdp_weights(seed=17, arch="smdp_options_v5")
+    w_v5_anc["zero_init_identity"] = False
+
+    p_v6 = NextGenCrownV6Policy(meta, env.action_space)
+    p_rl_id = CrownV6HierarchicalRLPolicy(meta, env.action_space, weights=w_v5_id)
+    p_rl_anc = CrownV6HierarchicalRLPolicy(meta, env.action_space, weights=w_v5_anc)
+
+    obs, _ = env.reset()
+    for _ in range(12):
+        a_b = p_v6.get_action(obs)
+        a_i = p_rl_id.get_action(obs)
+        a_a = p_rl_anc.get_action(obs)
+        assert np.array_equal(a_b["continuous_action"], a_i["continuous_action"])
+        assert np.array_equal(a_b["continuous_action"], a_a["continuous_action"])
+        assert np.array_equal(a_b["discrete_action"], a_i["discrete_action"])
+        assert np.array_equal(a_b["discrete_action"], a_a["discrete_action"])
+        obs, _, _, _, _ = env.step(a_b)
+
+    # Verify 1-to-1 hyperparameter parity between v5 and v6 Kaggle train notebooks
+    nb_v5 = json.loads((ROOT / "run_hierarchical_ppo_crown_v5_kaggle.ipynb").read_text(encoding="utf-8"))
+    nb_v6 = json.loads((ROOT / "run_hierarchical_ppo_crown_v6_kaggle.ipynb").read_text(encoding="utf-8"))
+    c2_v5 = "".join([c for c in nb_v5["cells"] if c["cell_type"] == "code"][1]["source"])
+    c2_v6 = "".join([c for c in nb_v6["cells"] if c["cell_type"] == "code"][1]["source"])
+    for tok in (
+        "n_iters=10",
+        "batch_scenarios=10",
+        "n_steps=2016",
+        "train_steps=1368",
+        "lr=2.5e-3",
+        "gamma_opt=0.35",
+        "beta_anchor=0.015",
+        "kl_stop=0.035",
+        "ppo_epochs=8",
+        "split_mode='building_fold'",
+        "fold_id=1",
+        "arch='smdp_options_v5'",
+        "zero_baseline=True",
+        "climate_balance=True",
+        "cosine_lr=True",
+    ):
+        assert tok in c2_v5 and tok in c2_v6, f"Missing shared config {tok}"
+    assert "base_policy='crown_v5'" in c2_v5
+    assert "base_policy='crown_v6'" in c2_v6
+
+    # Verify auto-exported standalone submission notebook with embedded INLINE_RL_WEIGHTS
+    c1_v6 = "".join([c for c in nb_v6["cells"] if c["cell_type"] == "code"][0]["source"])
+    export_tail = "# " + c2_v6.split("# Tu dong xuat notebook nop bai doc lap")[1]
+    with tempfile.TemporaryDirectory() as tmpd:
+        tmp_p = Path(tmpd)
+        code_dir = tmp_p / "code"
+        code_dir.mkdir()
+        ns1 = {}
+        exec(c1_v6.replace("Path('/tmp/sbc_ppo')", f"Path(r'{code_dir}')").replace("Path(tempfile.gettempdir()) / 'sbc_ppo'", f"Path(r'{code_dir}')"), ns1)
+        out_w = tmp_p / "hierarchical_ppo_weights.json"
+        w_trained = make_zero_init_smdp_weights(seed=23, arch="smdp_options_v5")
+        w_trained["zero_init_identity"] = False
+        w_trained["o2"]["b_out"][2] = 0.25  # non-zero comfort_guard bias
+        out_w.write_text(json.dumps(w_trained), encoding="utf-8")
+        ns2 = {
+            "json": json,
+            "Path": Path,
+            "OUT_WEIGHTS": out_w,
+            "OUT_DIR": tmp_p,
+            "CODE_DIR": code_dir,
+            "best_val": 0.9012,
+            "base_val": 0.8965,
+        }
+        exec(export_tail, ns2)
+        gen_nb_path = tmp_p / "submit_crown_v6_smdp_trained.ipynb"
+        assert gen_nb_path.exists()
+        gen_nb = json.loads(gen_nb_path.read_text(encoding="utf-8"))
+        assert gen_nb["metadata"]["kaggle"]["isGpuEnabled"] is False
+        assert gen_nb["metadata"]["kaggle"]["isInternetEnabled"] is False
+        gen_codes = [c for c in gen_nb["cells"] if c["cell_type"] == "code"]
+        assert len(gen_codes) == 2
+        gc1 = "".join(gen_codes[0]["source"])
+        gc2 = "".join(gen_codes[1]["source"])
+        ast.parse(gc1)
+        ast.parse(gc2)
+        assert "torch" not in gc2
+        assert "'arch': 'smdp_options_v5'" in gc2
+        assert "INLINE_RL_WEIGHTS = None" not in gc2
+

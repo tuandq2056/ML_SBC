@@ -39,41 +39,8 @@ def _read_mod(name: str) -> str:
     return (ROOT / name).read_text(encoding="utf-8")
 
 
-def build_submit_notebook(version: str = "crown_v6") -> dict:
-    is_v5 = version == "crown_v5"
-    active_var = "crown_v5_hierarchical_ppo" if is_v5 else "crown_v6_hierarchical_ppo"
-    title_ver = "Crown v5 (Crown v4 + H1b)" if is_v5 else "Crown v6 (Crown v4 + v5 H1b + Thermal OccSense)"
-    tmp_tag = "sbc_mods_crown_v5" if is_v5 else "sbc_mods_crown_v6"
-    srcs = {m: _read_mod(m) for m in EMBED_MODULES}
-
-    md_source = (
-        f"# Submit NextGen {title_ver} + SMDP Options v5/v4 (`Pure NumPy`, `0 PyTorch`, `Internet = OFF`)\n\n"
-        "Notebook nộp bài độc lập chuẩn hóa cho **NeurIPS 2026 Smart Buildings**:\n"
-        "- **Settings Kaggle:** `Accelerator: None` | `Internet: OFF` | Chỉ cần gắn Competition **`NeurIPS 2026 - Smart Buildings`** "
-        "(tùy chọn gắn thêm Dataset chứa `hierarchical_ppo_weights.json` từ `smdp_options_v5` hoặc `smdp_options_v4`).\n"
-        "- Toàn bộ 8 module pure-NumPy được ghi vào `/tmp/sbc_mods` để `/kaggle/working/` **chỉ chứa duy nhất 1 file `submission.parquet`**.\n"
-        f"- **Active Variant mặc định:** `{active_var}` (Zero-Init Identity = đúng hệt bản vật lý gốc khi chưa gắn file JSON; đứng dưới Hard Comfort Shield).\n"
-    )
-
-    write_lines = "\n".join(
-        f"(MOD_DIR / {m!r}).write_text({srcs[m]!r}, encoding='utf-8')" for m in EMBED_MODULES
-    )
-    cell1_source = (
-        "# Cell 1: Ghi toan bo 8 module pure-NumPy vao /tmp/sbc_mods (giu /kaggle/working sach)\n"
-        "import os, sys, tempfile\n"
-        "from pathlib import Path\n\n"
-        f"MOD_DIR = Path('/tmp/sbc_mods') if Path('/kaggle/working').exists() else (Path(tempfile.gettempdir()) / {tmp_tag!r})\n"
-        "MOD_DIR.mkdir(parents=True, exist_ok=True)\n\n"
-        "if Path('/kaggle/working').exists():\n"
-        "    for f in Path('/kaggle/working').glob('*.py'):\n"
-        "        f.unlink()\n\n"
-        f"{write_lines}\n\n"
-        "if str(MOD_DIR) not in sys.path:\n"
-        "    sys.path.insert(0, str(MOD_DIR))\n"
-        "print('Synced pure-NumPy Crown v4 + Crown v5 + Crown v6 + SMDP v5/v4 modules to:', MOD_DIR)\n"
-    )
-
-    cell2_source = (
+def _build_submit_cell2_source(active_var: str, tmp_tag: str, inline_weights_expr: str = "None") -> str:
+    return (
         "# Cell 2: Khoi tao SmartBuildingsInferenceServer & tao /kaggle/working/submission.parquet (0 PyTorch)\n"
         "import json, os, sys, tempfile\n"
         "from pathlib import Path\n"
@@ -83,7 +50,7 @@ def build_submit_notebook(version: str = "crown_v6") -> dict:
         "os.environ.setdefault('WRAPT_DISABLE_EXTENSIONS', 'true')\n\n"
         f"ACTIVE_VARIANT = {active_var!r}\n"
         "MACRO_HOLD_STEPS = 6  # 6..12 steps (30..60 min macro decision hold)\n"
-        "INLINE_RL_WEIGHTS = None\n\n"
+        f"INLINE_RL_WEIGHTS = {inline_weights_expr}\n\n"
         "def find_comp_dir():\n"
         "    for c in [\n"
         "        Path('/kaggle/input/competitions/neurips-2026-smart-buildings'),\n"
@@ -97,6 +64,7 @@ def build_submit_notebook(version: str = "crown_v6") -> dict:
         "    return None\n\n"
         "def find_rl_weights():\n"
         "    if INLINE_RL_WEIGHTS is not None:\n"
+        "        print('Loaded INLINE Supervisory RL weights | arch:', INLINE_RL_WEIGHTS.get('arch'), '| zero_init:', INLINE_RL_WEIGHTS.get('zero_init_identity'))\n"
         "        return INLINE_RL_WEIGHTS\n"
         "    for root in (Path('/kaggle/input'), Path('/kaggle/working'), Path.cwd()):\n"
         "        if root.exists():\n"
@@ -180,6 +148,43 @@ def build_submit_notebook(version: str = "crown_v6") -> dict:
         "    print(f'READY TO SUBMIT: submission.parquet ({sub_path.stat().st_size:,} bytes) created!')\n"
     )
 
+
+def build_submit_notebook(version: str = "crown_v6") -> dict:
+    is_v5 = version == "crown_v5"
+    active_var = "crown_v5_hierarchical_ppo" if is_v5 else "crown_v6_hierarchical_ppo"
+    title_ver = "Crown v5 (Crown v4 + H1b)" if is_v5 else "Crown v6 (Crown v4 + v5 H1b + Thermal OccSense)"
+    tmp_tag = "sbc_mods_crown_v5" if is_v5 else "sbc_mods_crown_v6"
+    srcs = {m: _read_mod(m) for m in EMBED_MODULES}
+
+    md_source = (
+        f"# Submit NextGen {title_ver} + SMDP Options v5/v4 (`Pure NumPy`, `0 PyTorch`, `Internet = OFF`)\n\n"
+        "Notebook nộp bài độc lập chuẩn hóa cho **NeurIPS 2026 Smart Buildings**:\n"
+        "- **Settings Kaggle:** `Accelerator: None` | `Internet: OFF` | Chỉ cần gắn Competition **`NeurIPS 2026 - Smart Buildings`** "
+        "(tùy chọn gắn thêm Dataset/Notebook Output chứa `hierarchical_ppo_weights.json`, hoặc dùng trực tiếp file `submit_crown_v6_smdp_trained.ipynb` đã nhúng sẵn `INLINE_RL_WEIGHTS` từ bước train GPU).\n"
+        "- Toàn bộ 8 module pure-NumPy được ghi vào `/tmp/sbc_mods` để `/kaggle/working/` **chỉ chứa duy nhất 1 file `submission.parquet`**.\n"
+        f"- **Active Variant mặc định:** `{active_var}` (Zero-Init Identity = đúng hệt bản vật lý gốc khi chưa gắn file JSON; đứng dưới Hard Comfort Shield).\n"
+    )
+
+    write_lines = "\n".join(
+        f"(MOD_DIR / {m!r}).write_text({srcs[m]!r}, encoding='utf-8')" for m in EMBED_MODULES
+    )
+    cell1_source = (
+        "# Cell 1: Ghi toan bo 8 module pure-NumPy vao /tmp/sbc_mods (giu /kaggle/working sach)\n"
+        "import os, sys, tempfile\n"
+        "from pathlib import Path\n\n"
+        f"MOD_DIR = Path('/tmp/sbc_mods') if Path('/kaggle/working').exists() else (Path(tempfile.gettempdir()) / {tmp_tag!r})\n"
+        "MOD_DIR.mkdir(parents=True, exist_ok=True)\n\n"
+        "if Path('/kaggle/working').exists():\n"
+        "    for f in Path('/kaggle/working').glob('*.py'):\n"
+        "        f.unlink()\n\n"
+        f"{write_lines}\n\n"
+        "if str(MOD_DIR) not in sys.path:\n"
+        "    sys.path.insert(0, str(MOD_DIR))\n"
+        "print('Synced pure-NumPy Crown v4 + Crown v5 + Crown v6 + SMDP v5/v4 modules to:', MOD_DIR)\n"
+    )
+
+    cell2_source = _build_submit_cell2_source(active_var=active_var, tmp_tag=tmp_tag, inline_weights_expr="None")
+
     return {
         "cells": [
             {"cell_type": "markdown", "id": "md_intro", "metadata": {}, "source": _lines(md_source)},
@@ -205,19 +210,46 @@ def build_submit_notebook(version: str = "crown_v6") -> dict:
 def build_train_ppo_notebook(version: str = "crown_v6", arch: str = "smdp_options_v5") -> dict:
     is_v5 = version == "crown_v5"
     base_pol = "crown_v5" if is_v5 else "crown_v6"
+    active_var = "crown_v5_hierarchical_ppo" if is_v5 else "crown_v6_hierarchical_ppo"
+    tmp_tag = "sbc_mods_crown_v5" if is_v5 else "sbc_mods_crown_v6"
+    trained_sub_name = f"submit_{base_pol}_smdp_trained.ipynb"
     title_ver = "NextGen Crown v5 (`Crown v4 + H1b`)" if is_v5 else "NextGen Crown v6 (`Crown v5 H1b + Thermal OccSense`)"
     srcs = {m: _read_mod(m) for m in EMBED_MODULES}
+    sub_md_tpl = (
+        f"# Submit Trained {base_pol} + {arch} (`Pure NumPy`, `0 PyTorch`, `Internet = OFF`)\n\n"
+        f"- Tu dong xuat tu phien train GPU (`base={base_pol}`, `best_rl=__BEST_VAL__`, `gain=__GAIN_VAL__`).\n"
+        "- **Settings khi Submit tren Kaggle:** `Accelerator: None` | `Internet: OFF` | Chi can attach duy nhat Competition `NeurIPS 2026 - Smart Buildings` (trong so RL da nhung san trong `INLINE_RL_WEIGHTS`).\n"
+    )
+    sub_c1_tpl = (
+        "# Cell 1: Ghi toan bo 8 module pure-NumPy vao /tmp/sbc_mods (giu /kaggle/working sach)\n"
+        "import os, sys, tempfile\n"
+        "from pathlib import Path\n\n"
+        f"MOD_DIR = Path('/tmp/sbc_mods') if Path('/kaggle/working').exists() else (Path(tempfile.gettempdir()) / {tmp_tag!r})\n"
+        "MOD_DIR.mkdir(parents=True, exist_ok=True)\n\n"
+        "if Path('/kaggle/working').exists():\n"
+        "    for f in Path('/kaggle/working').glob('*.py'):\n"
+        "        f.unlink()\n\n"
+        "__WRITE_LINES_PLACEHOLDER__\n\n"
+        "if str(MOD_DIR) not in sys.path:\n"
+        "    sys.path.insert(0, str(MOD_DIR))\n"
+        "print('Synced pure-NumPy modules to:', MOD_DIR)\n"
+    )
+    sub_cell2_tpl = _build_submit_cell2_source(
+        active_var=active_var,
+        tmp_tag=tmp_tag,
+        inline_weights_expr="__INLINE_RL_WEIGHTS_PLACEHOLDER__",
+    )
 
     md_source = (
         f"# Train Phase-Factored Semi-MDP Options (`{arch}` Ban Mo Khoa) on {title_ver}\n\n"
-        f"- **Base Policy (Co Dinh):** `base_policy={base_pol!r}` | **SMDP Arch:** `{arch}`.\n"
-        "- **5 Nut Chinh Mo Khoa RL Tren Nen Crown v6:**\n"
+        f"- **Base Policy:** `base_policy={base_pol!r}` | **SMDP Arch:** `{arch}`.\n"
+        "- **5 Nut Chinh Mo Khoa RL + Auto-Export Submit:**\n"
         "  1. **Khoa `o1_day1` (`mask=0`) + Bo `o2_tank` (`mask=0`):** Chan dut ho sut `-0.27` tai `fairbanks_2` & nhieu xuyen kenh o `O2`.\n"
-        "  2. **Mo `o1_lrn` (`not is_mon`, `train_steps=1368`, dai `[-0.35h, +0.15h]`):** Giai cuu `buf(o1_lrn)=0` & cho `OccSense` co du mau chieu.\n"
-        "  3. **No`RELAX_PRIOR=-1.6`, `GUARD_PRIOR=-1.8`, `sig_rel=1.35->0.60`:** Giam vung chet 50%, van bao toan `0.000000` tai `Iter 0`.\n"
+        "  2. **Mo `o1_lrn` (`not is_mon`, `train_steps=1368`, dai `[-0.35h, +0.15h]`):** Giai cuu `buf(o1_lrn)=0` & cho `OccSense` du mau chieu.\n"
+        "  3. **`RELAX_PRIOR=-1.6`, `GUARD_PRIOR=-1.8`, `sig_rel=1.35->0.60`:** Giam vung chet 50%, van bao toan `0.000000` tai `Iter 0`.\n"
         "  4. **`beta_anchor=0.015`, `kl_stop=0.035`, `gamma_opt=0.35`:** Cho phep RL buoc toi vung Oracle & giam phuong sai cuoi ngay.\n"
         "  5. **`zero_baseline=True`, `climate_balance=True`, `cosine_lr=True`:** Giu nguyen dau loi/lo thuc & can bang khi hau.\n"
-        "- **Outputs in `/kaggle/working/`:** `hierarchical_ppo_weights.json`, `rl_train_log.txt`, `rl_val_details.csv`, `rl_option_decisions_val.csv`, `rl_snapshot_decisions.csv`.\n"
+        f"- **Outputs in `/kaggle/working/`:** `hierarchical_ppo_weights.json`, `{trained_sub_name}` (notebook nop bai nhung san trong so RL, `Internet=OFF`, `0 PyTorch`), `rl_train_log.txt`, `rl_val_details.csv`, `rl_option_decisions_val.csv`, `rl_snapshot_decisions.csv`.\n"
     )
 
     write_lines = "\n".join(
@@ -288,9 +320,35 @@ def build_train_ppo_notebook(version: str = "crown_v6", arch: str = "smdp_option
         "    cosine_lr=True,\n"
         "    out_weights=OUT_WEIGHTS,\n"
         ")\n"
-        f"print(f'DONE | base({base_pol})={{base_val:.4f}} | best_rl={{best_val:.4f}} | gain={{best_val - base_val:+.4f}}')\n"
+        f"print(f'DONE | base({base_pol})={{base_val:.4f}} | best_rl={{best_val:.4f}} | gain={{best_val - base_val:+.4f}}')\n\n"
+        "# Tu dong xuat notebook nop bai doc lap da nhung san INLINE_RL_WEIGHTS (Internet=OFF, Accelerator=None, 0 PyTorch)\n"
+        "if OUT_WEIGHTS.exists():\n"
+        "    _w_obj = json.loads(OUT_WEIGHTS.read_text(encoding='utf-8'))\n"
+        f"    _mods = {list(EMBED_MODULES)!r}\n"
+        "    _w_lines = '\\n'.join(\n"
+        "        f'(MOD_DIR / {m!r}).write_text({(CODE_DIR / m).read_text(encoding=\"utf-8\")!r}, encoding=\\'utf-8\\')' for m in _mods\n"
+        "    )\n"
+        f"    _sub_md = {sub_md_tpl!r}.replace('__BEST_VAL__', f'{{best_val:.4f}}').replace('__GAIN_VAL__', f'{{best_val - base_val:+.4f}}')\n"
+        f"    _sub_c1 = {sub_c1_tpl!r}.replace('__WRITE_LINES_PLACEHOLDER__', _w_lines)\n"
+        f"    _sub_c2 = {sub_cell2_tpl!r}.replace('__INLINE_RL_WEIGHTS_PLACEHOLDER__', repr(_w_obj))\n"
+        "    _sub_nb = {\n"
+        "        'cells': [\n"
+        "            {'cell_type': 'markdown', 'id': 'md_intro', 'metadata': {}, 'source': [l + '\\n' for l in _sub_md.splitlines()]},\n"
+        "            {'cell_type': 'code', 'execution_count': None, 'id': 'code_write_mods', 'metadata': {}, 'outputs': [], 'source': [l + '\\n' for l in _sub_c1.splitlines()]},\n"
+        "            {'cell_type': 'code', 'execution_count': None, 'id': 'code_serve', 'metadata': {}, 'outputs': [], 'source': [l + '\\n' for l in _sub_c2.splitlines()]},\n"
+        "        ],\n"
+        "        'metadata': {\n"
+        "            'kernelspec': {'display_name': 'Python 3', 'language': 'python', 'name': 'python3'},\n"
+        "            'language_info': {'name': 'python', 'version': '3.12.0'},\n"
+        "            'kaggle': {'accelerator': 'none', 'isGpuEnabled': False, 'isInternetEnabled': False, 'language': 'python', 'sourceType': 'notebook'},\n"
+        "        },\n"
+        "        'nbformat': 4,\n"
+        "        'nbformat_minor': 5,\n"
+        "    }\n"
+        f"    (OUT_DIR / {trained_sub_name!r}).write_text(json.dumps(_sub_nb, indent=1, ensure_ascii=False), encoding='utf-8')\n\n"
         "for fname in [\n"
         "    'hierarchical_ppo_weights.json',\n"
+        f"    {trained_sub_name!r},\n"
         "    'rl_train_log.txt',\n"
         "    'rl_val_details.csv',\n"
         "    'rl_option_decisions_val.csv',\n"
@@ -326,7 +384,7 @@ def build_train_ppo_notebook(version: str = "crown_v6", arch: str = "smdp_option
 def build_verify_snapshot_notebook(version: str = "crown_v6") -> dict:
     is_v5 = version == "crown_v5"
     fn_name = "run_smdp_v5_snapshot_audit" if is_v5 else "run_smdp_v6_snapshot_audit"
-    roll_n = 1152 if is_v5 else 1440
+    roll_n = 864 if is_v5 else 1080
     base_pol = "crown_v5" if is_v5 else "crown_v6"
     csv_out = "smdp_v5_snapshot_oracle.csv" if is_v5 else "smdp_v6_snapshot_oracle.csv"
     title_hdr = (
@@ -339,13 +397,11 @@ def build_verify_snapshot_notebook(version: str = "crown_v6") -> dict:
     srcs = {m: _read_mod(m) for m in all_mods}
 
     md_source = (
-        f"# Unified Snapshot Audit: {title_hdr}\n"
-        "Notebook chạy trên **Kaggle CPU (4 cores, 0 GPU)** để kiểm chứng nhánh kết hợp:\n"
-        f"1. **Cell 2 (~3 phút) — `{fn_name}` (`{csv_out}`):**\n"
-        "   - Đo trực tiếp chênh lệch so với `Crown v4` / `Crown v5` và quét toàn bộ **SMDP Options v5/v4** qua đủ 5 khí hậu (`atlanta_2`, `fairbanks_2`, `denver_2`, `phoenix_3`, `singapore_4`), tách rõ **`d_win`** (trong cửa sổ) và **`d_debt`** (nợ nhiệt / hoàn trả ở pha kế tiếp trong cùng ngày).\n"
-        "   - Tự động chấm thêm `hierarchical_ppo_weights.json` nếu attach kèm Input Dataset.\n"
-        f"2. **Cell 3 (~3 phút, tùy chọn) — 6-Position Fine Snapshot RL Oracle Grid trên `{base_pol}` (`48` bước = `4h`).**\n"
-        "3. **Cell 4 (~18 phút, tùy chọn) — Full 2,016-Step 8-Scenario Ablation & Leak Map (`nextgen_crown_v4` vs `nextgen_crown_v5` vs `nextgen_crown_v6`).**\n"
+        f"# Unified Snapshot Audit (Rut Gon): {title_hdr}\n"
+        "Notebook chạy trên **Kaggle CPU (4 cores, 0 GPU)**:\n"
+        f"1. **Cell 2 (~8–10 phút) — `{fn_name}` (`{csv_out}`):** So sánh trực tiếp với `Crown v4` / `Crown v5` và quét gọn bộ trục **SMDP Options** (`d_win` & `d_debt`).\n"
+        f"2. **Cell 3 (~8 phút, tùy chọn) — 6-Position Fine Snapshot Grid trên `{base_pol}`.**\n"
+        "3. **Cell 4 (~12–15 phút, rút gọn còn đúng 3 bản `v4 / v5 / v6`) — Full 2,016-Step 8-Scenario Benchmark.**\n"
     )
 
     write_lines = "\n".join(
@@ -389,7 +445,7 @@ def build_verify_snapshot_notebook(version: str = "crown_v6") -> dict:
     )
 
     cell2_source = (
-        f"# Cell 2 (~3 phut): Unified {base_pol} + SMDP Options Snapshot Audit\n"
+        f"# Cell 2 (~8-10 phut): Unified {base_pol} + SMDP Options Snapshot Audit (rut gon)\n"
         f"from crown_v4_verifier import {fn_name}\n\n"
         f"df_smdp = {fn_name}(\n"
         "    code_dir=CODE_DIR,\n"
@@ -401,7 +457,7 @@ def build_verify_snapshot_notebook(version: str = "crown_v6") -> dict:
     )
 
     cell3_source = (
-        f"# Cell 3 (~3 phut, tuy chon): Fine 6-Position Snapshot Counterfactual RL Oracle Audit tren {base_pol}\n"
+        f"# Cell 3 (~8 phut, tuy chon): Fine 6-Position Snapshot Counterfactual RL Oracle Audit tren {base_pol}\n"
         "from crown_v4_verifier import run_part2_snapshot_rl_oracle\n\n"
         "df_snap = run_part2_snapshot_rl_oracle(\n"
         "    code_dir=CODE_DIR,\n"
@@ -415,13 +471,13 @@ def build_verify_snapshot_notebook(version: str = "crown_v6") -> dict:
     )
 
     cell4_source = (
-        "# Cell 4 (~18 phut, tuy chon): Full 2,016-Step 8-Scenario Leak Map & Crown v4 vs v5 vs v6 Ablation\n"
+        "# Cell 4 (~12-15 phut, rut gon dung 3 ban): Full 2,016-Step Benchmark (Crown v4 vs Crown v5 vs Crown v6)\n"
         "from crown_v4_verifier import run_part1_leak_and_ablation\n\n"
         "df_scen, df_phase = run_part1_leak_and_ablation(\n"
         "    code_dir=CODE_DIR,\n"
         "    data_root=DATA_ROOT,\n"
         "    out_dir=OUT_DIR,\n"
-        "    candidates=['nextgen_crown_v4', 'v4_plus_occsense', 'v4_plus_mp2', 'v4_plus_modestep', 'nextgen_crown_v5', 'nextgen_crown_v6', 'crown_v6_full'],\n"
+        "    candidates=['nextgen_crown_v4', 'nextgen_crown_v5', 'nextgen_crown_v6'],\n"
         "    n_steps=2016,\n"
         "    n_workers=N_WORKERS,\n"
         ")\n"
