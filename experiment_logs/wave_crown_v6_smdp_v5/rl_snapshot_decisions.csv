@@ -1,0 +1,21 @@
+scenario,position,hour,horizon_m,precond_h,tank_bias_K,ahu_relax,guard_u,base_opt_r,rl_opt_r,delta_r,delta_cmf,tag
+building_train_2/fairbanks_2,O1_PRECOND_DAY1,1.92,510,0.3077,0.0,0.0,0.0,-5.91509,-6.13853,-0.22343,-0.3432,Iter 04
+building_train_2/fairbanks_2,O1_PRECOND_LRN,1.92,510,0.0,0.0,0.0,0.0,-5.07239,-5.07239,0.0,0.0,Iter 04
+building_train_2/fairbanks_2,O2_OCC_MORN,7.5,270,0.0,-1.6699,0.0,0.0085,-1.86624,-1.86722,-0.00098,0.00011,Iter 04
+building_train_2/fairbanks_2,O2_OCC_PEAK,12.0,270,0.0,-1.58,0.0,0.0137,-1.14807,-1.14833,-0.00026,0.0001,Iter 04
+building_train_2/fairbanks_2,O3_EOD_COAST,18.33,90,0.0,-2.7712,0.0061,0.0,-0.21258,-0.21257,1e-05,0.0,Iter 04
+building_train_2/denver_8,O1_PRECOND_DAY1,1.92,510,0.3098,0.0,0.0,0.0,-1.78975,-1.78975,0.0,0.0,Iter 04
+building_train_2/denver_8,O1_PRECOND_LRN,1.92,510,-0.0097,0.0,0.0,0.0,-1.6046,-1.605,-0.0004,-0.00147,Iter 04
+building_train_2/denver_8,O2_OCC_MORN,7.5,270,0.0,-0.1267,0.0024,0.0017,-0.71013,-0.71014,-2e-05,-0.0,Iter 04
+building_train_2/denver_8,O2_OCC_PEAK,12.0,270,0.0,-0.7877,0.0,0.0086,-0.26716,-0.26723,-7e-05,1e-05,Iter 04
+building_train_2/denver_8,O3_EOD_COAST,18.33,90,0.0,-1.9384,0.0,0.0,-0.03789,-0.03789,0.0,0.0,Iter 04
+building_train_2/fairbanks_2,O1_PRECOND_DAY1,1.92,510,0.4738,0.0,0.0,0.0,-5.91509,-6.19215,-0.27705,-0.40779,Iter 12
+building_train_2/fairbanks_2,O1_PRECOND_LRN,1.92,510,0.0,0.0,0.0,0.0,-5.07239,-5.07239,0.0,0.0,Iter 12
+building_train_2/fairbanks_2,O2_OCC_MORN,7.5,270,0.0,-2.4154,0.0,0.0,-1.86624,-1.86776,-0.00151,0.00016,Iter 12
+building_train_2/fairbanks_2,O2_OCC_PEAK,12.0,270,0.0,-2.6644,0.0,0.0,-1.14807,-1.14807,0.0,0.0,Iter 12
+building_train_2/fairbanks_2,O3_EOD_COAST,18.33,90,0.0,-3.071,0.0283,0.0202,-0.21258,-0.2126,-2e-05,0.0,Iter 12
+building_train_2/denver_8,O1_PRECOND_DAY1,1.92,510,0.3792,0.0,0.0,0.0,-1.78975,-1.78975,0.0,0.0,Iter 12
+building_train_2/denver_8,O1_PRECOND_LRN,1.92,510,0.0507,0.0,0.0,0.0,-1.6046,-1.6046,0.0,0.0,Iter 12
+building_train_2/denver_8,O2_OCC_MORN,7.5,270,0.0,-0.3288,0.0052,0.0,-0.71013,-0.71013,-0.0,-0.0,Iter 12
+building_train_2/denver_8,O2_OCC_PEAK,12.0,270,0.0,-1.6822,0.0,0.0,-0.26716,-0.26716,0.0,0.0,Iter 12
+building_train_2/denver_8,O3_EOD_COAST,18.33,90,0.0,-2.3958,0.0,0.0043,-0.03789,-0.0379,-1e-05,0.0,Iter 12
