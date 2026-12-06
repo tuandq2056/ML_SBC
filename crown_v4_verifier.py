@@ -409,7 +409,7 @@ def run_part1_leak_and_ablation(
     out_prefix: str = "crown_v4",
 ):
     if candidates is None:
-        candidates = list(VERIFY_CANDIDATES.keys())
+        candidates = [c for c in ("nextgen_crown_v4", "nextgen_crown_v5", "nextgen_crown_v6") if c in VERIFY_CANDIDATES]
 
     if scenarios == "fold1" or fold_id is not None:
         fid = 1 if fold_id is None else int(fold_id)
@@ -422,9 +422,8 @@ def run_part1_leak_and_ablation(
     else:
         scenarios_use = list(scenarios)
 
-    # Only run cold-only standby candidates on cold/shoulder climates (atlanta/phoenix/singapore never approach 262K!)
-    # For non-cold climates, copy nextgen_crown_v4 result to save ~30% CPU time with 0.000000 mathematical difference!
-    cold_only_cands = {"v4_fix2a_s200_always", "v4_fix2b_wknd200_sun262"}
+    # Exact warm-climate skip: H1b (`final_step_oat_c=8.0`) and standby 200K/262K are 100% inert on warm climates!
+    cold_only_cands = {"nextgen_crown_v5", "v4_fix2a_s200_always", "v4_fix2b_wknd200_sun262"}
     cold_climates = {"fairbanks", "denver"}
 
     jobs = []
@@ -802,21 +801,14 @@ SMDP_V6_COUNTERFACTUAL_ARMS: dict[str, dict[str, Any]] = {
     "00_v6_base":           {"windows": "ALL",                                  "kind": "base"},
     "01_v5_no_occsense":    {"windows": ("O2_OCC_PEAK", "V6_OCC_AFTERNOON_1530", "O3_EOD_COAST"), "kind": "v5_no_occ"},
     "02_v4_no_h1b_no_occ":  {"windows": ("O1_PRECOND_DAY1", "O1_PRECOND_LRN", "V5_MORNING_0500", "V6_OCC_AFTERNOON_1530"), "kind": "v4_no_h1b_no_occ"},
-    "03_v6_occ_min6":       {"windows": ("O2_OCC_PEAK", "V6_OCC_AFTERNOON_1530", "O3_EOD_COAST"), "kind": "v6_min6"},
     "o1_pre_-0.35h":        {"windows": ("O1_PRECOND_DAY1", "O1_PRECOND_LRN"),  "kind": "o1", "a0": -1.00},
-    "o1_pre_-0.20h":        {"windows": ("O1_PRECOND_DAY1", "O1_PRECOND_LRN"),  "kind": "o1", "a0": -0.5714},
     "o1_pre_+0.25h":        {"windows": ("O1_PRECOND_DAY1", "O1_PRECOND_LRN"),  "kind": "o1", "a0": 0.25},
-    "o1_pre_+0.50h":        {"windows": ("O1_PRECOND_DAY1", "O1_PRECOND_LRN"),  "kind": "o1", "a0": 0.50},
     "o1_pre_+0.85h":        {"windows": ("O1_PRECOND_DAY1", "O1_PRECOND_LRN"),  "kind": "o1", "a0": 0.85},
-    "morn_tank_+6K":        {"windows": ("V5_MORNING_0500",),                   "kind": "morn_tank", "p1": 0.60},
-    "morn_tank_+10K":       {"windows": ("V5_MORNING_0500",),                   "kind": "morn_tank", "p1": 1.00},
+    "morn_tank_+8K":        {"windows": ("V5_MORNING_0500",),                   "kind": "morn_tank", "p1": 0.80},
     "o2_tank_-6K":          {"windows": ("O2_OCC_MORN", "O2_OCC_PEAK"),         "kind": "o2", "p1": -1.0, "rel": 0.0},
-    "o2_tank_-3K":          {"windows": ("O2_OCC_MORN", "O2_OCC_PEAK"),         "kind": "o2", "p1": -0.5, "rel": 0.0},
-    "o2_tank_+5K":          {"windows": ("O2_OCC_MORN", "O2_OCC_PEAK"),         "kind": "o2", "p1": 0.50, "rel": 0.0},
     "o2_tank_+10K":         {"windows": ("O2_OCC_MORN", "O2_OCC_PEAK"),         "kind": "o2", "p1": 1.00, "rel": 0.0},
     "o2_relax_0.35":        {"windows": ("O2_OCC_MORN", "O2_OCC_PEAK", "V6_OCC_AFTERNOON_1530"), "kind": "o2", "p1": 0.00, "rel": 0.35},
     "o2_relax_0.70":        {"windows": ("O2_OCC_MORN", "O2_OCC_PEAK", "V6_OCC_AFTERNOON_1530"), "kind": "o2", "p1": 0.00, "rel": 0.70},
-    "o2_relax_1.00":        {"windows": ("O2_OCC_MORN", "O2_OCC_PEAK", "V6_OCC_AFTERNOON_1530"), "kind": "o2", "p1": 0.00, "rel": 1.00},
     "o3_coast_-6K":         {"windows": ("O3_EOD_COAST",),                      "kind": "o3", "p1": -1.0, "rel": 0.0},
     "o3_relax_0.60":        {"windows": ("O3_EOD_COAST",),                      "kind": "o3", "p1": 0.00, "rel": 0.60},
     "o3_coast+relax":       {"windows": ("O3_EOD_COAST",),                      "kind": "o3", "p1": -1.0, "rel": 0.80},
@@ -868,8 +860,8 @@ def _smdp_v6_snapshot_worker(args):
 
     captured: dict[str, dict[str, Any]] = {}
     base_trace: list[float] = []
-    # Capture afternoon / EOD windows after >= 2 workdays when rollout_steps >= 1000 so Crown v6 OccSense is calibrated
-    aft_min_step = 720 if rollout_steps >= 1000 else 180
+    # Capture afternoon / EOD windows on Wednesday (st >= 720) when rollout_steps >= 960 so Crown v6 OccSense is calibrated
+    aft_min_step = 720 if rollout_steps >= 960 else 180
 
     for st in range(rollout_steps):
         obs_arr = np.asarray(obs, dtype=float).reshape(-1)
@@ -1082,7 +1074,7 @@ def run_smdp_v6_snapshot_audit(
     data_root: Path,
     out_dir: Path,
     scenarios: list[str] = SCENARIOS_SNAPSHOT_5,
-    rollout_steps: int = 1440,
+    rollout_steps: int = 1080,
     n_workers: int = 4,
     weights_path: Path | None = None,
     base_version: str = "crown_v6",

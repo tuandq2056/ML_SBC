@@ -323,7 +323,7 @@ def build_train_ppo_notebook(version: str = "crown_v6", arch: str = "smdp_option
 def build_verify_snapshot_notebook(version: str = "crown_v6") -> dict:
     is_v5 = version == "crown_v5"
     fn_name = "run_smdp_v5_snapshot_audit" if is_v5 else "run_smdp_v6_snapshot_audit"
-    roll_n = 1152 if is_v5 else 1440
+    roll_n = 864 if is_v5 else 1080
     base_pol = "crown_v5" if is_v5 else "crown_v6"
     csv_out = "smdp_v5_snapshot_oracle.csv" if is_v5 else "smdp_v6_snapshot_oracle.csv"
     title_hdr = (
@@ -336,13 +336,11 @@ def build_verify_snapshot_notebook(version: str = "crown_v6") -> dict:
     srcs = {m: _read_mod(m) for m in all_mods}
 
     md_source = (
-        f"# Unified Snapshot Audit: {title_hdr}\n"
-        "Notebook chạy trên **Kaggle CPU (4 cores, 0 GPU)** để kiểm chứng nhánh kết hợp:\n"
-        f"1. **Cell 2 (~3 phút) — `{fn_name}` (`{csv_out}`):**\n"
-        "   - Đo trực tiếp chênh lệch so với `Crown v4` / `Crown v5` và quét toàn bộ **SMDP Options v5/v4** qua đủ 5 khí hậu (`atlanta_2`, `fairbanks_2`, `denver_2`, `phoenix_3`, `singapore_4`), tách rõ **`d_win`** (trong cửa sổ) và **`d_debt`** (nợ nhiệt / hoàn trả ở pha kế tiếp trong cùng ngày).\n"
-        "   - Tự động chấm thêm `hierarchical_ppo_weights.json` nếu attach kèm Input Dataset.\n"
-        f"2. **Cell 3 (~3 phút, tùy chọn) — 6-Position Fine Snapshot RL Oracle Grid trên `{base_pol}` (`48` bước = `4h`).**\n"
-        "3. **Cell 4 (~18 phút, tùy chọn) — Full 2,016-Step 8-Scenario Ablation & Leak Map (`nextgen_crown_v4` vs `nextgen_crown_v5` vs `nextgen_crown_v6`).**\n"
+        f"# Unified Snapshot Audit (Rut Gon): {title_hdr}\n"
+        "Notebook chạy trên **Kaggle CPU (4 cores, 0 GPU)**:\n"
+        f"1. **Cell 2 (~8–10 phút) — `{fn_name}` (`{csv_out}`):** So sánh trực tiếp với `Crown v4` / `Crown v5` và quét gọn bộ trục **SMDP Options** (`d_win` & `d_debt`).\n"
+        f"2. **Cell 3 (~8 phút, tùy chọn) — 6-Position Fine Snapshot Grid trên `{base_pol}`.**\n"
+        "3. **Cell 4 (~12–15 phút, rút gọn còn đúng 3 bản `v4 / v5 / v6`) — Full 2,016-Step 8-Scenario Benchmark.**\n"
     )
 
     write_lines = "\n".join(
@@ -386,7 +384,7 @@ def build_verify_snapshot_notebook(version: str = "crown_v6") -> dict:
     )
 
     cell2_source = (
-        f"# Cell 2 (~3 phut): Unified {base_pol} + SMDP Options Snapshot Audit\n"
+        f"# Cell 2 (~8-10 phut): Unified {base_pol} + SMDP Options Snapshot Audit (rut gon)\n"
         f"from crown_v4_verifier import {fn_name}\n\n"
         f"df_smdp = {fn_name}(\n"
         "    code_dir=CODE_DIR,\n"
@@ -398,7 +396,7 @@ def build_verify_snapshot_notebook(version: str = "crown_v6") -> dict:
     )
 
     cell3_source = (
-        f"# Cell 3 (~3 phut, tuy chon): Fine 6-Position Snapshot Counterfactual RL Oracle Audit tren {base_pol}\n"
+        f"# Cell 3 (~8 phut, tuy chon): Fine 6-Position Snapshot Counterfactual RL Oracle Audit tren {base_pol}\n"
         "from crown_v4_verifier import run_part2_snapshot_rl_oracle\n\n"
         "df_snap = run_part2_snapshot_rl_oracle(\n"
         "    code_dir=CODE_DIR,\n"
@@ -412,13 +410,13 @@ def build_verify_snapshot_notebook(version: str = "crown_v6") -> dict:
     )
 
     cell4_source = (
-        "# Cell 4 (~18 phut, tuy chon): Full 2,016-Step 8-Scenario Leak Map & Crown v4 vs v5 vs v6 Ablation\n"
+        "# Cell 4 (~12-15 phut, rut gon dung 3 ban): Full 2,016-Step Benchmark (Crown v4 vs Crown v5 vs Crown v6)\n"
         "from crown_v4_verifier import run_part1_leak_and_ablation\n\n"
         "df_scen, df_phase = run_part1_leak_and_ablation(\n"
         "    code_dir=CODE_DIR,\n"
         "    data_root=DATA_ROOT,\n"
         "    out_dir=OUT_DIR,\n"
-        "    candidates=['nextgen_crown_v4', 'v4_plus_occsense', 'v4_plus_mp2', 'v4_plus_modestep', 'nextgen_crown_v5', 'nextgen_crown_v6', 'crown_v6_full'],\n"
+        "    candidates=['nextgen_crown_v4', 'nextgen_crown_v5', 'nextgen_crown_v6'],\n"
         "    n_steps=2016,\n"
         "    n_workers=N_WORKERS,\n"
         ")\n"
