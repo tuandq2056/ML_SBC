@@ -1,0 +1,21 @@
+tag,scenario,base_r,rl_r,delta_r,mean_precond_h,mean_tank_K,mean_relax_u,mean_guard_u
+Iter 05,building_train_2/atlanta_3,-4.21188,-4.21224,-0.00036,0.0028,-1.248,0.0097,0.0
+Iter 05,building_train_2/denver_8,-9.20863,-9.21376,-0.00513,-0.0215,-2.569,0.0,0.0
+Iter 05,building_train_2/fairbanks_2,-27.69561,-27.68174,0.01387,-0.0365,-2.619,0.0,0.0
+Iter 05,building_train_2/phoenix_6,-15.46183,-15.45263,0.0092,0.0,-1.434,0.0164,0.0
+Iter 05,building_train_2/singapore_1,-8.6353,-8.63598,-0.00068,0.0,-1.005,0.0173,0.0
+Iter 05,building_train_5/atlanta_6,-9.20408,-9.20339,0.00069,0.0,-1.071,0.0178,0.0
+Iter 05,building_train_5/denver_3,-6.77478,-6.77888,-0.0041,-0.0071,-2.083,0.0012,0.0
+Iter 05,building_train_5/fairbanks_5,-2.8253,-2.82523,7e-05,0.0,-1.289,0.0096,0.0
+Iter 05,building_train_5/phoenix_1,-2.77841,-2.77832,9e-05,-0.0001,-1.889,0.0015,0.0
+Iter 05,building_train_5/singapore_4,-10.18048,-10.18041,7e-05,0.0,-1.157,0.0171,0.0
+Iter 10,building_train_2/atlanta_3,-4.21188,-4.2122,-0.00032,0.0171,-1.368,0.0142,0.0
+Iter 10,building_train_2/denver_8,-9.20863,-9.20915,-0.00052,0.0002,-1.957,0.0,0.0
+Iter 10,building_train_2/fairbanks_2,-27.69561,-27.70544,-0.00983,-0.0244,-1.85,0.0,0.0
+Iter 10,building_train_2/phoenix_6,-15.46183,-15.45265,0.00918,0.0,-1.87,0.0155,0.0
+Iter 10,building_train_2/singapore_1,-8.6353,-8.63597,-0.00067,0.0,-1.368,0.0189,0.0
+Iter 10,building_train_5/atlanta_6,-9.20408,-9.20285,0.00123,0.0,-1.457,0.0196,0.0
+Iter 10,building_train_5/denver_3,-6.77478,-6.77456,0.00021,0.0103,-1.732,0.0034,0.0
+Iter 10,building_train_5/fairbanks_5,-2.8253,-2.82522,9e-05,0.0,-1.426,0.0138,0.0
+Iter 10,building_train_5/phoenix_1,-2.77841,-2.77842,-0.0,0.0079,-1.715,0.0041,0.0
+Iter 10,building_train_5/singapore_4,-10.18048,-10.18036,0.00012,0.0,-1.54,0.0184,0.0
