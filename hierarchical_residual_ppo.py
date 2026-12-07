@@ -1125,10 +1125,10 @@ class SMDPOptionRuntime:
                         zt_chk = pol._zone_temperatures(obs_arr)
                         cold_gap_max = float(np.max(np.maximum(float(pol.comfort_band[0]) - zt_chk, 0.0))) if zt_chk.size else 0.0
                         oat_now = float(self.prev_ctx_oat)
-                        if (oat_now < -5.0 or cold_gap_max >= 1.5) and raw_a0 < 0.0:
-                            # Deep freeze (e.g. Fairbanks): never delay morning preconditioning (< 0)
-                            raw_a0 = 0.0
-                            act_rec[0] = 0.0
+                        if (oat_now < -5.0 or cold_gap_max >= 1.5) and raw_a0 < -0.15:
+                            # Deep freeze (e.g. Fairbanks): cap delay at -0.0525h (sweet spot) and block -0.18h cliff
+                            raw_a0 = -0.15
+                            act_rec[0] = -0.15
                         elif oat_now >= 8.0 and cold_gap_max < 0.8 and raw_a0 > 0.0:
                             raw_a0 = 0.0
                             act_rec[0] = 0.0
@@ -2842,7 +2842,9 @@ def train_smdp_options(
                     if opt_k == "o1_lrn":
                         # Asymmetric risk-sensitive weighting so O1 avoids sub-zero comfort debt on cold buildings
                         wdg_j = torch.where(wdg_j < 0.0, wdg_j * 1.4, wdg_j)
-                    if zero_baseline:
+                    # O1 has true zero-action baseline (dG=0 at a=0); O2/O3 inherit morning O1 debt,
+                    # so mean-centering prevents constant negative carryover from pushing o2 relax negative.
+                    if zero_baseline and opt_k.startswith("o1"):
                         rms_dg = torch.clamp(torch.sqrt((wdg_j ** 2).mean()), min=0.005)
                         adv_j = torch.clamp(wdg_j / rms_dg, -4.0, 4.0)
                     else:

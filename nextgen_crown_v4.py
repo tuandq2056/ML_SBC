@@ -1034,8 +1034,9 @@ class NextGenCrownV4Policy(NextGenApexV3CleanBasePolicy):
                     # 1-step ARX Barrier: MPC cancels known free_z, so safety guard scales with observer error + 4% drift uncertainty
                     drift_guard_hi = 0.008 + 0.04 * np.maximum(free_z, 0.0) + 0.65 * err_arr
                     drift_guard_lo = 0.008 + 0.04 * np.maximum(-free_z, 0.0) + 0.65 * err_arr
-                    r_scale_hi = 0.14 if (0.0 < rem_close <= 0.50) else 0.10
-                    r_scale_lo = 0.12 if (0.0 < rem_close <= 0.50) else 0.08
+                    in_tight_eod = 0.0 < rem_close <= 0.50
+                    r_scale_hi = (0.06 if float(self._cur_oat_c) >= 22.0 else 0.14) if in_tight_eod else 0.10
+                    r_scale_lo = 0.12 if in_tight_eod else 0.08
                     warm_or_eod_low = (self._cur_oat_c >= 10.0) or (0.0 < rem_close <= 0.50)
                     rel_z = getattr(self, "_occ_active_released", None)
                     has_rel = rel_z is not None and len(rel_z) == self.n_zones and bool(np.any(rel_z))
