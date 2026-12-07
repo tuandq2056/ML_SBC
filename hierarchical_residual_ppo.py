@@ -574,7 +574,7 @@ def _decode_dow(pol, obs_arr: np.ndarray) -> int:
 
 
 def _compute_ahu_calm_shield(pol, obs_arr: np.ndarray) -> tuple[np.ndarray, float]:
-    """Return `(mask_ahu_K, calm_zone_frac)` enforcing fast zone comfort & observer error shields on OCCUPIED zones."""
+    """Return `(headroom_mask_ahu_K, calm_zone_frac)` grading per-AHU relaxation by occupied comfort headroom."""
     n_ahus = max(int(pol.num_ahus), 1)
     mask_a = np.zeros(n_ahus, dtype=np.float32)
     zt = pol._zone_temperatures(obs_arr)
@@ -597,7 +597,8 @@ def _compute_ahu_calm_shield(pol, obs_arr: np.ndarray) -> tuple[np.ndarray, floa
             if occ_grp.size:
                 tg = zt[occ_grp]
                 if (not bool(np.any((tg < cb_lo) | (tg > cb_hi)))) and bool(np.any(calm_z[grp])):
-                    mask_a[k] = 1.0
+                    min_margin = float(min(np.min(tg - cb_lo), np.min(cb_hi - tg)))
+                    mask_a[k] = float(np.clip((min_margin - 0.015) / 0.12, 0.25, 1.0))
     return mask_a, calm_frac
 
 
@@ -630,7 +631,7 @@ def compute_smdp_option_mask(pol, obs_arr: np.ndarray, opt_type: str, include_gu
     last_reheat = float(np.sum(pol.history[-1]["reheat"])) if getattr(pol, "history", None) else 0.0
     recent_heat = (pol.step_count - getattr(pol, "last_heating_step", -999)) <= 6
     mask_a, _ = _compute_ahu_calm_shield(pol, obs_arr)
-    relax_ok = 1.0 if float(np.sum(mask_a)) > 0.5 else 0.0
+    relax_ok = 1.0 if float(np.max(mask_a)) > 0.1 else 0.0
     rel_z = getattr(pol, "_occ_active_released", None)
     all_rel = rel_z is not None and len(rel_z) == int(pol.n_zones) and bool(np.all(rel_z))
     guard_ok = 0.0 if (getattr(pol, "_cur_step_empty_relaxed", False) or all_rel) else 1.0
@@ -747,8 +748,10 @@ def extract_smdp_option_context(
         target_sc = cb_lo + margin
         fb_max = 0.0
         lrn_max = 0.0
+        tg_means: list[float] = []
         for k, grp in enumerate(pol.groups):
             tg = float(np.mean(zt[grp])) if grp.size else float(np.mean(zt))
+            tg_means.append(tg)
             ok_k = float(outside_ahu[k]) if k < outside_ahu.size else oat_k
             if hasattr(pol, "_ctrly_coldstart_lead_hours"):
                 try:
@@ -762,6 +765,9 @@ def extract_smdp_option_context(
                 except Exception:
                     pass
         lead_req_norm = max(fb_max, lrn_max) / 3.5
+        ahu_tg_spread = (max(tg_means) - min(tg_means)) / 4.0 if len(tg_means) >= 2 else 0.0
+        feat7 = tank_sign if opt_type == "o1_lrn" else post_wknd_sign
+        feat9 = ahu_tg_spread if opt_type == "o1_lrn" else (post_wknd_sign * gap_mean)
         base10 = [
             (oat_c - 5.0) / 15.0,
             d_oat / 3.0,
@@ -770,9 +776,9 @@ def extract_smdp_option_context(
             warm_mean,
             mass_lag,
             lead_req_norm,
-            post_wknd_sign,
+            feat7,
             ctrly_prog,
-            post_wknd_sign * gap_mean,
+            feat9,
         ]
         if is_v5:
             z_area = np.asarray(getattr(pol, "zone_area", np.full(n_zones, 50.0)), dtype=np.float64)
@@ -792,6 +798,12 @@ def extract_smdp_option_context(
         _, calm_frac = _compute_ahu_calm_shield(pol, obs_arr)
         relax_arr = getattr(pol, "_relax", None)
         relax_mean = float(np.mean(relax_arr)) / 0.04 if (relax_arr is not None and len(relax_arr) > 0) else 0.0
+        zt_occ_std_norm = float(np.std(zt_occ)) / 1.5 if zt_occ.size >= 2 else 0.0
+        hist = getattr(pol, "history", None)
+        last_reheat_kw = float(np.sum(hist[-1]["reheat"])) * 0.001 if hist else 0.0
+        cool_active = bool(hist and np.any(hist[-1]["supply"] < hist[-1]["mixed"] - 0.1))
+        reheat_conflict_norm = min(last_reheat_kw / 25.0, 2.0) if cool_active else (last_reheat_kw / 50.0)
+        slot11 = zt_occ_std_norm if is_v5 else relax_mean
         base12 = [
             (oat_c - 15.0) / 15.0,
             d_oat / 3.0,
@@ -804,13 +816,12 @@ def extract_smdp_option_context(
             float(np.min(cb_hi - zt_occ)) / 1.5,
             calm_frac,
             float(np.mean(err_arr)) * 10.0,
-            relax_mean,
+            slot11,
         ]
         if is_v5:
-            morn_peak_sign = -1.0 if hr < 12.0 else 1.0
             half_w = max(0.5 * (cb_hi - cb_lo), 0.5)
             zone_center_pos = (float(np.mean(zt_occ)) - 0.5 * (cb_lo + cb_hi)) / half_w
-            base12.extend([occ_ratio, v6_released_frac, noise_mad_norm, morn_peak_sign, free_mean_norm, zone_center_pos])
+            base12.extend([occ_ratio, v6_released_frac, noise_mad_norm, reheat_conflict_norm, free_mean_norm, zone_center_pos])
         raw = np.array(base12, dtype=np.float32)
     else:
         free = free_arr if free_arr is not None else np.zeros_like(zt, dtype=np.float64)
@@ -1840,7 +1851,7 @@ def _smdp_cf_oracle_worker(args):
                         cold_gap_max = float(np.max(np.maximum(float(pol.comfort_band[0]) - zt_chk, 0.0))) if zt_chk.size else 0.0
                         oat_now = float(runtime.prev_ctx_oat)
                         is_freeze = oat_now < -5.0 or cold_gap_max >= 1.5
-                        is_warm = oat_now >= 8.0 and cold_gap_max < 0.8
+                        no_pos_precond = oat_now >= -5.0
                         knots = [-0.80, -0.40, -0.14, 0.0, 0.65]
                         arm_res: dict[float, tuple[str, Any]] = {}
                         for a_k in knots:
@@ -1848,7 +1859,7 @@ def _smdp_cf_oracle_worker(args):
                                 arm_res[a_k] = ("BASE", 0.0)
                             elif is_freeze and a_k < -0.15:
                                 arm_res[a_k] = ("PENALTY", -0.015 * abs(a_k))
-                            elif is_warm and a_k > 0.0:
+                            elif no_pos_precond and a_k > 0.0:
                                 arm_res[a_k] = ("BASE", 0.0)
                             else:
                                 eff_a0 = (0.15 * a_k) if a_k >= 0.0 else a_k
@@ -1959,8 +1970,9 @@ def _fit_smdp_counterfactual_policy(
         dc_np = np.stack([r["dcmf"] for r in recs]).astype(np.float64)
         x_np = np.stack([r["x"] for r in recs]).astype(np.float32)
 
-        # Risk-averse utility: 1.8x downside loss, tail-comfort cliff guard, and >2e-5 hurdle over Base
-        cmf_tail = np.maximum(0.0, -dc_np - 0.012)
+        # Risk-averse utility: 1.8x downside loss, tail-comfort cliff guard (tighter at EOD), and >2e-5 hurdle
+        cmf_thr = 0.004 if opt_k == "o3" else 0.012
+        cmf_tail = np.maximum(0.0, -dc_np - cmf_thr)
         u_np = np.where(dr_np >= 0.0, dr_np - 0.15 * cmf_tail, 1.8 * dr_np - 0.15 * cmf_tail)
         nonzero_mask = np.abs(knots_np) > 1e-8
         u_np[:, nonzero_mask] -= 2.0e-5
@@ -3062,7 +3074,7 @@ def train_smdp_options(
     ref_model = None
     if cf_warmstart and is_v5 and int(n_steps) >= 300 and int(train_steps) >= 300 and len(train_scens) > 0:
         cf_steps = min(int(train_steps), 1045)
-        cf_cache_fname = f"cf_oracle_crn_{base_key}_f{fold_id}_t{cf_steps}.pkl.gz"
+        cf_cache_fname = f"cf_oracle_crn2_{base_key}_f{fold_id}_t{cf_steps}.pkl.gz"
         cf_records: list[dict[str, Any]] | None = None
         for root_c in cand_roots:
             cp_cf = root_c / cf_cache_fname
