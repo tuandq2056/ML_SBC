@@ -21,10 +21,12 @@ from __future__ import annotations
 import argparse
 import copy
 import gc
+import gzip
 import json
 import math
 import multiprocessing
 import os
+import pickle
 import random
 import sys
 import time
@@ -495,8 +497,8 @@ class HierarchicalRLInferencePolicy(NextGenApexV3CleanBasePolicy):
 O1_DIM = 10               # v4: O1_PRECOND dimensionless physical + CtrlY context
 O2_DIM = 12               # v4: O2_OCCUPIED (Morning & Peak) plant/margin + Markov _relax context
 O3_DIM = 10               # v4: O3_EOD_COAST free-drift + tank surplus + margin context
-O1_V5_DIM = 14            # v5: + log_n_zones, log_c_tot, prev_day_occ_peak, noise_mad
-O2_V5_DIM = 16            # v5: + occ_ratio, v6_released_frac, noise_mad, morn_peak_sign
+O1_V5_DIM = 16            # v5: + log_n_zones, log_c_tot, prev_day_occ_peak, noise_mad, prev_arr_deficit, free_drift
+O2_V5_DIM = 17            # v5: + occ_ratio, v6_released_frac, noise_mad, morn_peak_sign, free_drift
 O3_V5_DIM = 13            # v5: + occ_ratio, v6_released_frac, noise_mad
 SMDP_HID_DIM = 12         # Compact low-rank nonlinear residual bottleneck
 RELAX_PRIOR_LOGIT = -1.6  # v5: zero_anchor shifts output to 0.000000 at mu_res=0 while reaching ~0.35 at +1 sigma
@@ -636,11 +638,30 @@ def compute_smdp_option_mask(pol, obs_arr: np.ndarray, opt_type: str, include_gu
 
     tank_k, water_valid = pol._tank_observation(obs_arr)
     is_tank = getattr(pol, "_is_tank_boiler", None)
-    eod_tank_ok = 1.0 if ((is_tank is True and water_valid and tank_k > 314.0) or pump_dp > 0.05 or recent_heat) else 0.0
+    eod_tank_ok = 1.0 if ((is_tank is not False) and ((is_tank is True and water_valid and tank_k > 314.0) or pump_dp > 0.05 or recent_heat)) else 0.0
     if include_guard:
         # Lock O3 comfort_guard (= 0.0): guard stays strictly in O2 so O3 coast doesn't waste pre-close heat.
         return np.array([eod_tank_ok, relax_ok, 0.0], dtype=np.float32)
     return np.array([eod_tank_ok, relax_ok], dtype=np.float32)
+
+
+def _compute_free_drift_arr(
+    pol,
+    zt: np.ndarray,
+    slow_t: np.ndarray,
+    outside_ahu: np.ndarray,
+    oat_k: float,
+) -> np.ndarray:
+    """Estimate per-zone free thermal drift rate cleanly without mutating uninitialized slow_temperature."""
+    n_ahus = max(int(getattr(pol, "num_ahus", 1)), 1)
+    outside_z = outside_ahu[pol.zone_ahu] if outside_ahu.size >= n_ahus else np.full(zt.size, oat_k)
+    ref_obs = getattr(pol, "reference_observer", pol)
+    if getattr(ref_obs, "slow_temperature", None) is None:
+        ref_obs.slow_temperature = slow_t.copy()
+    try:
+        return np.asarray(ref_obs._free_drift(zt, outside_z, True), dtype=np.float64)
+    except Exception:
+        return np.zeros_like(zt, dtype=np.float64)
 
 
 def extract_smdp_option_context(
@@ -652,6 +673,7 @@ def extract_smdp_option_context(
     arch: str = "smdp_options_v4",
     prev_day_occ_peak: float = 0.0,
     cur_occ_peak: float = 0.0,
+    prev_arr_deficit: float = 0.0,
 ) -> tuple[np.ndarray, float]:
     """Extract dimensionless, Markov-sufficient physical + POMDP context for SMDP Options (`v4` or `v5`)."""
     zt = pol._zone_temperatures(obs_arr)
@@ -693,6 +715,9 @@ def extract_smdp_option_context(
     has_rel = rel_z is not None and len(rel_z) == zt.size
     v6_released_frac = float(np.mean(rel_z)) if has_rel else 0.0
     zt_occ = zt[~rel_z] if (has_rel and bool(np.any(~rel_z))) else zt
+    free_arr = _compute_free_drift_arr(pol, zt, slow_t, outside_ahu, oat_k) if (is_v5 or opt_type == "o3") else None
+    free_mean_norm = (float(np.mean(free_arr)) / 0.5) if free_arr is not None else 0.0
+    prev_arr_deficit_norm = float(np.clip(prev_arr_deficit, 0.0, 4.0)) / 2.0
 
     if opt_type in ("o1", "o1_day1", "o1_lrn"):
         gap_cold = np.maximum(cb_lo - zt, 0.0)
@@ -749,6 +774,8 @@ def extract_smdp_option_context(
                 (math.log1p(max(c_tot_mj, 0.0)) - 2.0) / 2.0,
                 math.log1p(max(float(prev_day_occ_peak), 0.0)) / 5.0,
                 noise_mad_norm,
+                prev_arr_deficit_norm,
+                free_mean_norm,
             ])
         raw = np.array(base10, dtype=np.float32)
     elif opt_type in ("o2", "o2_morn", "o2_peak"):
@@ -773,17 +800,10 @@ def extract_smdp_option_context(
         ]
         if is_v5:
             morn_peak_sign = -1.0 if hr < 12.0 else 1.0
-            base12.extend([occ_ratio, v6_released_frac, noise_mad_norm, morn_peak_sign])
+            base12.extend([occ_ratio, v6_released_frac, noise_mad_norm, morn_peak_sign, free_mean_norm])
         raw = np.array(base12, dtype=np.float32)
     else:
-        outside_z = outside_ahu[pol.zone_ahu] if outside_ahu.size >= n_ahus else np.full(zt.size, oat_k)
-        ref_obs = getattr(pol, "reference_observer", pol)
-        if getattr(ref_obs, "slow_temperature", None) is None:
-            ref_obs.slow_temperature = slow_t.copy()
-        try:
-            free = ref_obs._free_drift(zt, outside_z, True)
-        except Exception:
-            free = np.zeros_like(zt)
+        free = free_arr if free_arr is not None else np.zeros_like(zt, dtype=np.float64)
         _, calm_frac = _compute_ahu_calm_shield(pol, obs_arr)
         tank_surplus = ((tank_k - 315.0) / 25.0) if (is_tank is True and water_valid) else 0.0
         base10 = [
@@ -841,7 +861,8 @@ class SMDPOptionNumpyActor:
 
     def latent_mean(self, opt_type: str, x: np.ndarray) -> np.ndarray:
         h = self.heads[opt_type]
-        xv = np.asarray(x, dtype=np.float32).reshape(-1)
+        in_d = int(h["w_lin"].shape[0])
+        xv = np.asarray(x, dtype=np.float32).reshape(-1)[:in_d]
         raw = xv @ h["w_lin"] + h["b_out"] + np.tanh(xv @ h["w1"] + h["b1"]) @ h["w2"]
         mu_res = 3.5 * np.tanh(raw / 3.5)
         if opt_type in ("o1", "o1_day1", "o1_lrn"):
@@ -942,6 +963,9 @@ class SMDPOptionRuntime:
         self.cur_day_idx = -1
         self.cur_day_occ_peak = 0.0
         self.prev_day_occ_peak = 0.0
+        self.cur_day_arr_deficit = 0.0
+        self.prev_arr_deficit = 0.0
+        self.cur_day_arr_recorded = False
         self.occ_peak_seen = 0.0
         self.prev_ctx_oat: float | None = None
         self.last_ctx_step = 0
@@ -984,6 +1008,9 @@ class SMDPOptionRuntime:
         elif cal_day != self.cur_day_idx:
             self.prev_day_occ_peak = self.cur_day_occ_peak
             self.cur_day_occ_peak = 0.0
+            self.prev_arr_deficit = self.cur_day_arr_deficit
+            self.cur_day_arr_deficit = 0.0
+            self.cur_day_arr_recorded = False
             self.cur_day_idx = cal_day
         day_end_st = int(round(((cal_day + 1) * 24.0 - self.hr0_offset) * 12.0))
         rem_open = (pol.start_hour - hr) % 24.0
@@ -993,6 +1020,10 @@ class SMDPOptionRuntime:
         sub_stage = "PASSIVE"
         target_logical = "PASSIVE"
         if mode and not empty_rel:
+            if not self.cur_day_arr_recorded:
+                zt_arr = pol._zone_temperatures(obs_arr)
+                self.cur_day_arr_deficit = float(np.mean(np.maximum(float(pol.comfort_band[0]) - zt_arr, 0.0))) if zt_arr.size else 0.0
+                self.cur_day_arr_recorded = True
             self.eod_settle_rem = 3
             if 0.0 < rem_close <= 0.75:
                 target_logical = "O3"
@@ -1066,6 +1097,7 @@ class SMDPOptionRuntime:
                     arch=self.actor.arch,
                     prev_day_occ_peak=self.prev_day_occ_peak,
                     cur_occ_peak=self.occ_peak_seen,
+                    prev_arr_deficit=self.prev_arr_deficit,
                 )
                 self.last_ctx_step = st
                 mask = compute_smdp_option_mask(pol, obs_arr, opt_key, include_guard=self.actor.is_v5)
@@ -1074,8 +1106,15 @@ class SMDPOptionRuntime:
                     opt_key, x_ctx, deterministic=self.deterministic, std_vec=s_vec, rng=self.rng
                 )
 
+                act_rec = (act * mask).astype(np.float32, copy=True)
                 if opt_key.startswith("o1"):
                     raw_a0 = float(act[0] * mask[0])
+                    if opt_key == "o1_lrn" and raw_a0 > 0.0:
+                        zt_chk = pol._zone_temperatures(obs_arr)
+                        cold_gap_max = float(np.max(np.maximum(float(pol.comfort_band[0]) - zt_chk, 0.0))) if zt_chk.size else 0.0
+                        if float(self.prev_ctx_oat) >= 8.0 and cold_gap_max < 0.8:
+                            raw_a0 = 0.0
+                            act_rec[0] = 0.0
                     eff_a0 = (0.15 * raw_a0) if (opt_key == "o1_lrn" and raw_a0 >= 0.0) else raw_a0
                     self.cur_pa = np.array([eff_a0, 0.0], dtype=np.float32)
                     self.cur_rel = 0.0
@@ -1096,7 +1135,7 @@ class SMDPOptionRuntime:
                         "scenario_climate": "",
                         "x": x_ctx,
                         "u": u_lat,
-                        "act": act * mask,
+                        "act": act_rec,
                         "mask": mask,
                         "behav_mu": mu_lat,
                         "behav_std": np.asarray(s_vec if s_vec is not None else np.ones_like(mu_lat) * 0.1, dtype=np.float32),
@@ -2321,15 +2360,38 @@ def train_smdp_options(
     def _scen_label(p: Path) -> str:
         return f"{p.parts[-2]}/{p.parts[-1]}"
 
+    cache_fname = f"base_cache_{base_key}_f{fold_id}_v{int(n_steps)}_t{int(train_steps)}.pkl.gz"
+    disk_val_cache: dict[str, dict[str, Any]] | None = None
+    disk_trn_cache: dict[str, dict[str, Any]] | None = None
+    if precomputed_val_base is None or precomputed_trn_base is None:
+        cand_roots = [out_dir, Path(data_root), Path("/kaggle/working")]
+        if Path("/kaggle/input").exists():
+            cand_roots.extend(sorted([p for p in Path("/kaggle/input").iterdir() if p.is_dir()]))
+        for root_c in cand_roots:
+            cp = root_c / cache_fname
+            if cp.exists():
+                try:
+                    with gzip.open(cp, "rb") as fh:
+                        blob = pickle.load(fh)
+                    disk_val_cache = blob.get("val_base_map")
+                    disk_trn_cache = blob.get("trn_base_map")
+                    _log(f"Loaded Base disk cache from {cp}")
+                    break
+                except Exception:
+                    pass
+
+    eff_val_cache = precomputed_val_base if precomputed_val_base is not None else disk_val_cache
+    eff_trn_cache = precomputed_trn_base if precomputed_trn_base is not None else disk_trn_cache
+
     # --- Step 0a: Exact Deterministic Base Reference on Unseen Validation Buildings ---
     t0 = time.time()
-    val_needed = [s for s in val_scens if not (precomputed_val_base and _scen_label(s) in precomputed_val_base)]
+    val_needed = [s for s in val_scens if not (eff_val_cache and _scen_label(s) in eff_val_cache)]
     base_val_map: dict[str, dict[str, Any]] = {}
-    if precomputed_val_base:
+    if eff_val_cache:
         for s in val_scens:
             lb = _scen_label(s)
-            if lb in precomputed_val_base:
-                base_val_map[lb] = precomputed_val_base[lb]
+            if lb in eff_val_cache:
+                base_val_map[lb] = eff_val_cache[lb]
     if val_needed:
         with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
             val_base_tasks = [
@@ -2354,13 +2416,13 @@ def train_smdp_options(
 
     # --- Step 0b: Exact Deterministic Base Control-Variate Cache on Training Buildings ---
     t_tb = time.time()
-    trn_needed = [s for s in train_scens if not (precomputed_trn_base and _scen_label(s) in precomputed_trn_base)]
+    trn_needed = [s for s in train_scens if not (eff_trn_cache and _scen_label(s) in eff_trn_cache)]
     base_trn_map: dict[str, dict[str, Any]] = {}
-    if precomputed_trn_base:
+    if eff_trn_cache:
         for s in train_scens:
             lb = _scen_label(s)
-            if lb in precomputed_trn_base:
-                base_trn_map[lb] = precomputed_trn_base[lb]
+            if lb in eff_trn_cache:
+                base_trn_map[lb] = eff_trn_cache[lb]
     if trn_needed:
         with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
             trn_base_tasks = [
@@ -2375,6 +2437,14 @@ def train_smdp_options(
         f"[Iter 00b | TRAIN CONTROL-VARIATE CACHE] {len(trn_base_res)} train scens "
         f"(mean={np.mean([r['total_r'] for r in trn_base_res]):.4f}) [{trn_cache_tag}]"
     )
+    if (val_needed or trn_needed) and precomputed_val_base is None and precomputed_trn_base is None:
+        cache_out = out_dir / cache_fname
+        try:
+            with gzip.open(cache_out, "wb", compresslevel=3) as fh:
+                pickle.dump({"val_base_map": base_val_map, "trn_base_map": base_trn_map}, fh)
+            _log(f"  Saved Base disk cache to {cache_out} ({cache_out.stat().st_size:,} bytes)")
+        except Exception:
+            pass
 
     train_by_clim: dict[str, list[Path]] = {}
     for s in train_scens:
@@ -2422,6 +2492,7 @@ def train_smdp_options(
     val_detail_rows: list[dict[str, Any]] = []
     val_opt_rows: list[dict[str, Any]] = []
     snap_probe_rows: list[dict[str, Any]] = []
+    last_probed_iter = 0
 
     def _run_snapshot_probe(tag: str, w_cand: dict[str, Any]):
         if n_steps < 300 or not probe_scens:
@@ -2448,7 +2519,7 @@ def train_smdp_options(
                 writer.writerows(snap_probe_rows)
 
     def _run_val_gate(tag: str, it_num: int, w_cand: dict[str, Any], run_snapshot_xray: bool = False) -> float:
-        nonlocal best_val, best_weights, latest_val, best_iter, best_summary
+        nonlocal best_val, best_weights, latest_val, best_iter, best_summary, last_probed_iter
         t_v = time.time()
         with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
             val_tasks = [
@@ -2581,7 +2652,7 @@ def train_smdp_options(
                 writer.writeheader()
                 writer.writerows(val_opt_rows)
 
-        is_best = (val_mean > best_val + 1e-6) and (worst_d >= -0.08)
+        is_best = (val_mean > best_val + 1e-6) and (worst_d >= -0.05)
         if is_best:
             best_val = val_mean
             best_iter = it_num
@@ -2600,6 +2671,7 @@ def train_smdp_options(
 
         if run_snapshot_xray:
             _run_snapshot_probe(tag, w_cand)
+            last_probed_iter = it_num
         return val_mean
 
     # Separate Adam optimizer per independent SMDP Option head
@@ -2744,6 +2816,9 @@ def train_smdp_options(
                     w_j = w_all_t[act_idx]
                     w_j = w_j / torch.clamp(w_j.mean(), min=1e-6)
                     wdg_j = w_j * dg_j
+                    if opt_k == "o1_lrn":
+                        # Asymmetric risk-sensitive weighting so O1 avoids sub-zero comfort debt on cold buildings
+                        wdg_j = torch.where(wdg_j < 0.0, wdg_j * 1.4, wdg_j)
                     if zero_baseline:
                         rms_dg = torch.clamp(torch.sqrt((wdg_j ** 2).mean()), min=0.005)
                         adv_j = torch.clamp(wdg_j / rms_dg, -4.0, 4.0)
@@ -2757,7 +2832,8 @@ def train_smdp_options(
                     surr1 = ratio_j * adv_j
                     surr2 = torch.clamp(ratio_j, r_ref_j * (1.0 - clip_eps), r_ref_j * (1.0 + clip_eps)) * adv_j
                     p_loss_j = -torch.min(surr1, surr2).mean()
-                    kl_anc_j = float(beta_anchor) * (0.5 * (mu_res[act_idx, j] ** 2) / (sig0_t[j] ** 2)).mean()
+                    beta_mult = 0.45 if opt_k.startswith("o2") else (0.55 if opt_k == "o3" else 1.0)
+                    kl_anc_j = float(beta_anchor) * beta_mult * (0.5 * (mu_res[act_idx, j] ** 2) / (sig0_t[j] ** 2)).mean()
                     loss_k = loss_k + p_loss_j + kl_anc_j
 
                 loss_k.backward()
@@ -2792,7 +2868,7 @@ def train_smdp_options(
             run_xray = (it == val_every) or (it == n_iters)
             _run_val_gate(f"Iter {it:02d}", it, model.export_numpy(zero_init_identity=False), run_snapshot_xray=run_xray)
 
-    if best_val > base_val + 1e-6:
+    if best_val > base_val + 1e-6 and best_iter != last_probed_iter:
         _run_snapshot_probe("BEST_SAVED", best_weights)
 
     if return_details:

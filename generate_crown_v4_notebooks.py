@@ -298,11 +298,12 @@ def build_train_ppo_notebook(version: str = "crown_v6", arch: str = "smdp_option
         "        sys.path.insert(0, p)\n\n"
         "from hierarchical_residual_ppo import train_hierarchical_ppo\n\n"
         "OUT_WEIGHTS = OUT_DIR / 'hierarchical_ppo_weights.json'\n"
+        "N_WORKERS = min(10, os.cpu_count() or 4)\n"
         "best_val, base_val = train_hierarchical_ppo(\n"
         "    repo_dir=CODE_DIR,\n"
         "    data_root=DATA_ROOT,\n"
         "    n_iters=10,\n"
-        "    n_workers=4,\n"
+        "    n_workers=N_WORKERS,\n"
         "    batch_scenarios=10,  # Alternating complementary halves -> 100% of 20 train scens in every 2-iter GePPO window\n"
         "    n_steps=2016,\n"
         "    train_steps=1368,    # Sun 06:00 -> Thu 24:00 Midnight (Sun + Mon + Tue + Wed + Thu -> o1_lrn & OccSense calibrated)\n"
@@ -369,8 +370,8 @@ def build_train_ppo_notebook(version: str = "crown_v6", arch: str = "smdp_option
             "kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
             "language_info": {"name": "python", "version": "3.12.0"},
             "kaggle": {
-                "accelerator": "gpu",
-                "isGpuEnabled": True,
+                "accelerator": "none",
+                "isGpuEnabled": False,
                 "isInternetEnabled": True,
                 "language": "python",
                 "sourceType": "notebook",
@@ -760,8 +761,8 @@ def build_ablation_rl_notebook() -> dict:
             "kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
             "language_info": {"name": "python", "version": "3.12.0"},
             "kaggle": {
-                "accelerator": "gpu",
-                "isGpuEnabled": True,
+                "accelerator": "none",
+                "isGpuEnabled": False,
                 "isInternetEnabled": True,
                 "language": "python",
                 "sourceType": "notebook",
