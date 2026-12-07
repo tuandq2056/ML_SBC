@@ -247,8 +247,8 @@ def build_train_ppo_notebook(version: str = "crown_v6", arch: str = "smdp_option
         "  1. **Khoa `o1_day1` (`mask=0`) + Bo `o2_tank` (`mask=0`):** Chan dut ho sut `-0.27` tai `fairbanks_2` & nhieu xuyen kenh o `O2`.\n"
         "  2. **Mo `o1_lrn` (`not is_mon`, `train_steps=1368`, dai `[-0.35h, +0.15h]`):** Giai cuu `buf(o1_lrn)=0` & cho `OccSense` du mau chieu.\n"
         "  3. **`RELAX_PRIOR=-1.6`, `GUARD_PRIOR=-1.8`, `sig_rel=1.35->0.60`:** Giam vung chet 50%, van bao toan `0.000000` tai `Iter 0`.\n"
-        "  4. **`beta_anchor=0.015`, `kl_stop=0.035`, `gamma_opt=0.35`:** Cho phep RL buoc toi vung Oracle & giam phuong sai cuoi ngay.\n"
-        "  5. **`zero_baseline=True`, `climate_balance=True`, `cosine_lr=True`:** Giu nguyen dau loi/lo thuc & can bang khi hau.\n"
+        "  4. **`beta_anchor=0.015`, `kl_stop=0.035`, `gamma_opt=1.0`:** Cho phep RL buoc toi vung Oracle & bao toan no nhiet giua `O1_LRN -> O2 -> O3` trong ngay.\n"
+        "  5. **`o2_morn`/`o2_peak` doc lap + `o3 guard=0` + `zero_baseline=True` + `climate_balance=True`:** Tach `O2_PEAK` khoi nhieu sang & tat suoi duoi `O3`.\n"
         f"- **Outputs in `/kaggle/working/`:** `hierarchical_ppo_weights.json`, `{trained_sub_name}` (notebook nop bai nhung san trong so RL, `Internet=OFF`, `0 PyTorch`), `rl_train_log.txt`, `rl_val_details.csv`, `rl_option_decisions_val.csv`, `rl_snapshot_decisions.csv`.\n"
     )
 
@@ -307,7 +307,7 @@ def build_train_ppo_notebook(version: str = "crown_v6", arch: str = "smdp_option
         "    n_steps=2016,\n"
         "    train_steps=1368,    # Sun 06:00 -> Thu 24:00 Midnight (Sun + Mon + Tue + Wed + Thu -> o1_lrn & OccSense calibrated)\n"
         "    lr=2.5e-3,\n"
-        "    gamma_opt=0.35,\n"
+        "    gamma_opt=1.0,\n"
         "    beta_anchor=0.015,\n"
         "    kl_stop=0.035,\n"
         "    ppo_epochs=8,\n"

@@ -779,7 +779,7 @@ def test_crown_v6_smdp_v5_parity_and_auto_embedded_submit_notebook(env_and_meta)
         "n_steps=2016",
         "train_steps=1368",
         "lr=2.5e-3",
-        "gamma_opt=0.35",
+        "gamma_opt=1.0",
         "beta_anchor=0.015",
         "kl_stop=0.035",
         "ppo_epochs=8",
@@ -806,7 +806,8 @@ def test_crown_v6_smdp_v5_parity_and_auto_embedded_submit_notebook(env_and_meta)
         out_w = tmp_p / "hierarchical_ppo_weights.json"
         w_trained = make_zero_init_smdp_weights(seed=23, arch="smdp_options_v5")
         w_trained["zero_init_identity"] = False
-        w_trained["o2"]["b_out"][2] = 0.25  # non-zero comfort_guard bias
+        w_trained["o2_morn"]["b_out"][2] = 0.25  # non-zero comfort_guard bias
+        w_trained["o2_peak"]["b_out"][1] = 0.35  # independent afternoon relax bias
         out_w.write_text(json.dumps(w_trained), encoding="utf-8")
         ns2 = {
             "json": json,
