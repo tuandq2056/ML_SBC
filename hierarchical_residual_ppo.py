@@ -501,7 +501,7 @@ O1_V5_DIM = 16            # v5: + log_n_zones, log_c_tot, prev_day_occ_peak, noi
 O2_V5_DIM = 17            # v5: + occ_ratio, v6_released_frac, noise_mad, morn_peak_sign, free_drift
 O3_V5_DIM = 13            # v5: + occ_ratio, v6_released_frac, noise_mad
 SMDP_HID_DIM = 12         # Compact low-rank nonlinear residual bottleneck
-RELAX_PRIOR_LOGIT = -1.6  # v5: zero_anchor shifts output to 0.000000 at mu_res=0 while reaching ~0.35 at +1 sigma
+RELAX_PRIOR_LOGIT = -1.1  # v5: zero_anchor=0.0 at mu_res=0 while reaching ~0.30 at +1 sigma (Oracle sweet spot)
 GUARD_PRIOR_LOGIT = -1.8  # v5: noise-adaptive comfort guard prior (zero_anchor = 0.0 at mu_res=0)
 
 
@@ -616,8 +616,13 @@ def compute_smdp_option_mask(pol, obs_arr: np.ndarray, opt_type: str, include_gu
         y_started = getattr(pol, "_y_started", None)
         all_started = bool(y_started is not None and len(y_started) > 0 and np.all(y_started))
         is_wkday = bool(pol._is_confirmed_weekday(obs_arr)) if hasattr(pol, "_is_confirmed_weekday") else True
-        if opt_type == "o1_lrn" and (_decode_dow(pol, obs_arr) == 0):
-            return np.array([0.0], dtype=np.float32)
+        if opt_type == "o1_lrn":
+            if _decode_dow(pol, obs_arr) == 0:
+                return np.array([0.0], dtype=np.float32)
+            zt_m = pol._zone_temperatures(obs_arr)
+            warm_gap_max = float(np.max(np.maximum(zt_m - float(pol.comfort_band[1]), 0.0))) if zt_m.size else 0.0
+            if oat_c >= 22.0 or (oat_c >= 12.0 and warm_gap_max > 0.1):
+                return np.array([0.0], dtype=np.float32)
         return np.array([1.0 if (is_wkday and not all_started) else 0.0], dtype=np.float32)
 
     pump_dp = _safe_float(getattr(pol, "_last_pump_dp", 0.0), 0.0)
@@ -638,10 +643,12 @@ def compute_smdp_option_mask(pol, obs_arr: np.ndarray, opt_type: str, include_gu
 
     tank_k, water_valid = pol._tank_observation(obs_arr)
     is_tank = getattr(pol, "_is_tank_boiler", None)
-    eod_tank_ok = 1.0 if ((is_tank is not False) and ((is_tank is True and water_valid and tank_k > 314.0) or pump_dp > 0.05 or recent_heat)) else 0.0
+    eod_tank_ok = 0.0 if include_guard else (
+        1.0 if ((is_tank is not False) and ((is_tank is True and water_valid and tank_k > 314.0) or pump_dp > 0.05 or recent_heat)) else 0.0
+    )
     if include_guard:
-        # Lock O3 comfort_guard (= 0.0): guard stays strictly in O2 so O3 coast doesn't waste pre-close heat.
-        return np.array([eod_tank_ok, relax_ok, 0.0], dtype=np.float32)
+        # Focus O3 purely on relax_ok: Oracle shows o3_tank hurts/cancels relax gains across climates.
+        return np.array([0.0, relax_ok, 0.0], dtype=np.float32)
     return np.array([eod_tank_ok, relax_ok], dtype=np.float32)
 
 
@@ -1109,10 +1116,15 @@ class SMDPOptionRuntime:
                 act_rec = (act * mask).astype(np.float32, copy=True)
                 if opt_key.startswith("o1"):
                     raw_a0 = float(act[0] * mask[0])
-                    if opt_key == "o1_lrn" and raw_a0 > 0.0:
+                    if opt_key == "o1_lrn" and abs(raw_a0) > 1e-8:
                         zt_chk = pol._zone_temperatures(obs_arr)
                         cold_gap_max = float(np.max(np.maximum(float(pol.comfort_band[0]) - zt_chk, 0.0))) if zt_chk.size else 0.0
-                        if float(self.prev_ctx_oat) >= 8.0 and cold_gap_max < 0.8:
+                        oat_now = float(self.prev_ctx_oat)
+                        if (oat_now < -5.0 or cold_gap_max >= 1.5) and raw_a0 < 0.0:
+                            # Deep freeze (e.g. Fairbanks): never delay morning preconditioning (< 0)
+                            raw_a0 = 0.0
+                            act_rec[0] = 0.0
+                        elif oat_now >= 8.0 and cold_gap_max < 0.8 and raw_a0 > 0.0:
                             raw_a0 = 0.0
                             act_rec[0] = 0.0
                     eff_a0 = (0.15 * raw_a0) if (opt_key == "o1_lrn" and raw_a0 >= 0.0) else raw_a0
@@ -1121,7 +1133,11 @@ class SMDPOptionRuntime:
                     self.cur_guard = 0.0
                 else:
                     self.cur_pa = np.array([0.0, float(act[0] * mask[0])], dtype=np.float32)
-                    self.cur_rel = float(act[1] * mask[1])
+                    raw_rel = float(act[1] * mask[1])
+                    if self.actor.is_v5 and raw_rel > 0.55:
+                        raw_rel = 0.55
+                        act_rec[1] = 0.55
+                    self.cur_rel = raw_rel
                     self.cur_guard = float(act[2] * mask[2]) if (act.size >= 3 and mask.size >= 3) else 0.0
 
                 if self.record_events:
@@ -2281,7 +2297,7 @@ def train_smdp_options(
     n_steps: int = 2016,
     train_steps: int | None = 1368,
     lr: float = 2.5e-3,
-    gamma_opt: float = 1.0,
+    gamma_opt: float = 0.55,
     clip_eps: float = 0.20,
     beta_anchor: float = 0.015,
     kl_stop: float = 0.035,
@@ -2652,7 +2668,9 @@ def train_smdp_options(
                 writer.writeheader()
                 writer.writerows(val_opt_rows)
 
-        is_best = (val_mean > best_val + 1e-6) and (worst_d >= -0.05)
+        cand_score = val_mean - 0.25 * max(0.0, -worst_d)
+        best_score = best_val - 0.25 * max(0.0, -float(best_summary.get("worst_d", 0.0)))
+        is_best = (cand_score > best_score + 1e-6) and (worst_d >= -0.02)
         if is_best:
             best_val = val_mean
             best_iter = it_num
@@ -3065,7 +3083,7 @@ def train_hierarchical_ppo(
     zero_baseline: bool = True,
     climate_balance: bool = True,
     cosine_lr: bool = True,
-    gamma_opt: float = 1.0,
+    gamma_opt: float = 0.55,
     beta_anchor: float = 0.015,
     kl_stop: float = 0.035,
 ):
@@ -3106,7 +3124,7 @@ if __name__ == "__main__":
     ap.add_argument("--steps", type=int, default=2016)
     ap.add_argument("--train-steps", type=int, default=1368)
     ap.add_argument("--lr", type=float, default=2.5e-3)
-    ap.add_argument("--gamma-opt", type=float, default=1.0)
+    ap.add_argument("--gamma-opt", type=float, default=0.55)
     ap.add_argument("--beta-anchor", type=float, default=0.015)
     ap.add_argument("--kl-stop", type=float, default=0.035)
     ap.add_argument("--split", choices=["building_fold", "scenario"], default="building_fold")

@@ -779,7 +779,7 @@ def test_crown_v6_smdp_v5_parity_and_auto_embedded_submit_notebook(env_and_meta)
         "n_steps=2016",
         "train_steps=1368",
         "lr=2.5e-3",
-        "gamma_opt=1.0",
+        "gamma_opt=0.55",
         "beta_anchor=0.015",
         "kl_stop=0.035",
         "ppo_epochs=8",
