@@ -902,9 +902,10 @@ class NextGenCrownV4Policy(NextGenApexV3CleanBasePolicy):
         saved_precond_delta = self.rl_precond_delta_h
         self.rl_ahu_band_shift_k = np.zeros_like(saved_ahu_shift)
         if self._c1_enabled:
-            # Let CtrlY handle multi-hour preconditioning extensions (rl_precond_delta_h > 0) via y_slack,
-            # while still allowing negative rl_precond_delta_h to fine-tune 05:00-06:00 mild mornings.
-            self.rl_precond_delta_h = min(0.0, float(saved_precond_delta))
+            # Allow positive CtrlY y_slack preconditioning extension strictly in freezing mornings (OAT < -5 C);
+            # mild/warm mornings remain clamped <= 0.0 so Zero-Init and warm parity hold bit-for-bit.
+            max_pos_dh = 0.35 if float(getattr(self, "_cur_oat_c", 15.0)) < -5.0 else 0.0
+            self.rl_precond_delta_h = float(np.clip(float(saved_precond_delta), -1.0, max_pos_dh))
         try:
             low, high, mode = super()._band(obs_arr, temperature)
         finally:
@@ -988,7 +989,7 @@ class NextGenCrownV4Policy(NextGenApexV3CleanBasePolicy):
                 elif shift < -1e-6:
                     high[grp] = np.maximum(low[grp] + 0.15, high[grp] + shift)
 
-        # Positive-Oracle RL Internal-Margin & EOD Coast Relaxation (strictly INSIDE [cb_lo+0.006, cb_hi-0.006])
+        # ARX Dynamic Control Barrier RL-MPC Relaxation (Zero-Init identical when rl_ahu_relax_k == 0)
         if (
             mode
             and not getattr(self, "_cur_step_empty_relaxed", False)
@@ -1009,8 +1010,33 @@ class NextGenCrownV4Policy(NextGenApexV3CleanBasePolicy):
                 if np.any(calm_zone):
                     low = low.copy()
                     high = high.copy()
-                    r_scale = 0.035 if (0.0 < rem_close <= 0.50) else 0.026
-                    allow_low_relax = (self._cur_oat_c >= 10.0) or (0.0 < rem_close <= 0.50)
+                    outside_ahu = np.array([
+                        self._temperature(obs_arr, i, "outside_air_temperature_sensor", 290.0)
+                        for i in self.outside_obs
+                    ], dtype=float)
+                    n_ahus_safe = max(int(self.num_ahus), 1)
+                    oat_mean_k = float(np.mean(outside_ahu)) if outside_ahu.size else (float(self._cur_oat_c) + 273.15)
+                    outside_z = (
+                        outside_ahu[self.zone_ahu]
+                        if outside_ahu.size >= n_ahus_safe
+                        else np.full(self.n_zones, oat_mean_k, dtype=float)
+                    )
+                    ref_obs = getattr(self, "reference_observer", self)
+                    if getattr(ref_obs, "slow_temperature", None) is None:
+                        ref_obs.slow_temperature = temperature.copy()
+                    try:
+                        free_z = np.asarray(self._free_drift(temperature, outside_z, True), dtype=float)
+                    except Exception:
+                        try:
+                            free_z = np.asarray(ref_obs._free_drift(temperature, outside_z, True), dtype=float)
+                        except Exception:
+                            free_z = np.zeros(self.n_zones, dtype=float)
+                    # 1-step ARX Barrier: MPC cancels known free_z, so safety guard scales with observer error + 4% drift uncertainty
+                    drift_guard_hi = 0.008 + 0.04 * np.maximum(free_z, 0.0) + 0.65 * err_arr
+                    drift_guard_lo = 0.008 + 0.04 * np.maximum(-free_z, 0.0) + 0.65 * err_arr
+                    r_scale_hi = 0.14 if (0.0 < rem_close <= 0.50) else 0.10
+                    r_scale_lo = 0.12 if (0.0 < rem_close <= 0.50) else 0.08
+                    warm_or_eod_low = (self._cur_oat_c >= 10.0) or (0.0 < rem_close <= 0.50)
                     rel_z = getattr(self, "_occ_active_released", None)
                     has_rel = rel_z is not None and len(rel_z) == self.n_zones and bool(np.any(rel_z))
                     for ahu_i, grp in enumerate(self.groups):
@@ -1019,7 +1045,6 @@ class NextGenCrownV4Policy(NextGenApexV3CleanBasePolicy):
                         u_rel = float(self.rl_ahu_relax_k[ahu_i])
                         if u_rel <= 1e-6:
                             continue
-                        # Group safety shield on OCCUPIED rooms: ignore provably empty zones released by Crown v6
                         occ_grp = grp[~rel_z[grp]] if has_rel else grp
                         if not occ_grp.size:
                             continue
@@ -1029,12 +1054,15 @@ class NextGenCrownV4Policy(NextGenApexV3CleanBasePolicy):
                         cz = calm_zone[grp] & (~rel_z[grp] if has_rel else True)
                         if not np.any(cz):
                             continue
-                        dk = r_scale * u_rel
                         hi_g = high[grp]
-                        high[grp] = np.where(cz, np.minimum(cb_hi - 0.006, hi_g + dk), hi_g)
-                        if allow_low_relax:
-                            lo_g = low[grp]
-                            low[grp] = np.where(cz, np.maximum(cb_lo + 0.006, lo_g - dk), lo_g)
+                        safe_hi_ceil = np.maximum(hi_g, cb_hi - drift_guard_hi[grp])
+                        high[grp] = np.where(cz, np.minimum(safe_hi_ceil, hi_g + r_scale_hi * u_rel), hi_g)
+
+                        lo_g = low[grp]
+                        cz_lo = cz if warm_or_eod_low else (cz & (temperature[grp] >= cb_lo + drift_guard_lo[grp] + 0.06))
+                        if np.any(cz_lo):
+                            safe_lo_floor = np.minimum(lo_g, cb_lo + drift_guard_lo[grp])
+                            low[grp] = np.where(cz_lo, np.maximum(safe_lo_floor, lo_g - r_scale_lo * u_rel), lo_g)
 
         # Noise-adaptive RL comfort safety guard (0.045 K max shrink inside deadband, inspired by nmindui margin)
         if (

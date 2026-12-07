@@ -246,7 +246,7 @@ def build_train_ppo_notebook(version: str = "crown_v6", arch: str = "smdp_option
         "- **5 Nut Chinh Mo Khoa RL + Auto-Export Submit:**\n"
         "  1. **Khoa `o1_day1` (`mask=0`) + Bo `o2_tank` (`mask=0`):** Chan dut ho sut `-0.27` tai `fairbanks_2` & nhieu xuyen kenh o `O2`.\n"
         "  2. **Mo `o1_lrn` (`not is_mon`, `train_steps=1368`, dai `[-0.35h, +0.15h]`):** Giai cuu `buf(o1_lrn)=0` & cho `OccSense` du mau chieu.\n"
-        "  3. **`RELAX_PRIOR=-1.1`, `GUARD_PRIOR=-1.8`, `sig_rel=1.35->0.60`, `relax<=0.55`:** Mo thang vung Oracle, van bao toan `0.000000` tai `Iter 0`.\n"
+        "  3. **`RELAX_PRIOR=-1.1`, `ARX Dynamic Barrier` (`0.10-0.14K`), `relax<=0.85`:** Mo thang vung an toan ARX, bao toan `0.000000` tai `Iter 0`.\n"
         "  4. **`beta_anchor=0.015` (o2 `0.45x`), `kl_stop=0.035`, `gamma_opt=0.55`:** Giu no sang `O2_MORN`, giam nhieu chieu ve `O1_LRN`.\n"
         "  5. **3-Regime `O1_LRN` Gate + `o3 tank=0, guard=0` + Risk Checkpoint:** Chan lo `fairbanks`/`singapore`/`atlanta`.\n"
         f"- **Outputs in `/kaggle/working/`:** `hierarchical_ppo_weights.json`, `{trained_sub_name}` (notebook nop bai nhung san trong so RL, `Internet=OFF`, `0 PyTorch`), `rl_train_log.txt`, `rl_val_details.csv`, `rl_option_decisions_val.csv`, `rl_snapshot_decisions.csv`.\n"

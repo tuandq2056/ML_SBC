@@ -498,8 +498,8 @@ O1_DIM = 10               # v4: O1_PRECOND dimensionless physical + CtrlY contex
 O2_DIM = 12               # v4: O2_OCCUPIED (Morning & Peak) plant/margin + Markov _relax context
 O3_DIM = 10               # v4: O3_EOD_COAST free-drift + tank surplus + margin context
 O1_V5_DIM = 16            # v5: + log_n_zones, log_c_tot, prev_day_occ_peak, noise_mad, prev_arr_deficit, free_drift
-O2_V5_DIM = 17            # v5: + occ_ratio, v6_released_frac, noise_mad, morn_peak_sign, free_drift
-O3_V5_DIM = 13            # v5: + occ_ratio, v6_released_frac, noise_mad
+O2_V5_DIM = 18            # v5: + occ_ratio, v6_released_frac, noise_mad, morn_peak_sign, free_drift, zone_center_pos
+O3_V5_DIM = 14            # v5: + occ_ratio, v6_released_frac, noise_mad, drift_to_close_slack
 SMDP_HID_DIM = 12         # Compact low-rank nonlinear residual bottleneck
 RELAX_PRIOR_LOGIT = -1.1  # v5: zero_anchor=0.0 at mu_res=0 while reaching ~0.30 at +1 sigma (Oracle sweet spot)
 GUARD_PRIOR_LOGIT = -1.8  # v5: noise-adaptive comfort guard prior (zero_anchor = 0.0 at mu_res=0)
@@ -807,7 +807,9 @@ def extract_smdp_option_context(
         ]
         if is_v5:
             morn_peak_sign = -1.0 if hr < 12.0 else 1.0
-            base12.extend([occ_ratio, v6_released_frac, noise_mad_norm, morn_peak_sign, free_mean_norm])
+            half_w = max(0.5 * (cb_hi - cb_lo), 0.5)
+            zone_center_pos = (float(np.mean(zt_occ)) - 0.5 * (cb_lo + cb_hi)) / half_w
+            base12.extend([occ_ratio, v6_released_frac, noise_mad_norm, morn_peak_sign, free_mean_norm, zone_center_pos])
         raw = np.array(base12, dtype=np.float32)
     else:
         free = free_arr if free_arr is not None else np.zeros_like(zt, dtype=np.float64)
@@ -826,7 +828,10 @@ def extract_smdp_option_context(
             math.log1p(max(occ_raw, 0.0)) / 5.0,
         ]
         if is_v5:
-            base10.extend([occ_ratio, v6_released_frac, noise_mad_norm])
+            free_occ = free[~rel_z] if (has_rel and bool(np.any(~rel_z))) else free
+            proj_eod = zt_occ + 9.0 * free_occ
+            drift_to_close_slack = float(np.min(np.minimum(proj_eod - cb_lo, cb_hi - proj_eod)))
+            base10.extend([occ_ratio, v6_released_frac, noise_mad_norm, drift_to_close_slack])
         raw = np.array(base10, dtype=np.float32)
 
     x_clean = np.clip(np.nan_to_num(raw, nan=0.0, posinf=4.0, neginf=-4.0), -4.0, 4.0).astype(np.float32)
@@ -1134,9 +1139,9 @@ class SMDPOptionRuntime:
                 else:
                     self.cur_pa = np.array([0.0, float(act[0] * mask[0])], dtype=np.float32)
                     raw_rel = float(act[1] * mask[1])
-                    if self.actor.is_v5 and raw_rel > 0.55:
-                        raw_rel = 0.55
-                        act_rec[1] = 0.55
+                    if self.actor.is_v5 and raw_rel > 0.85:
+                        raw_rel = 0.85
+                        act_rec[1] = 0.85
                     self.cur_rel = raw_rel
                     self.cur_guard = float(act[2] * mask[2]) if (act.size >= 3 and mask.size >= 3) else 0.0
 
