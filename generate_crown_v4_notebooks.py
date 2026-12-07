@@ -241,15 +241,13 @@ def build_train_ppo_notebook(version: str = "crown_v6", arch: str = "smdp_option
     )
 
     md_source = (
-        f"# Train Phase-Factored Semi-MDP Options (`{arch}` Ban Mo Khoa) on {title_ver}\n\n"
+        f"# Train Phase-Factored Semi-MDP Options (`{arch}` 3-Pillar CRN + Counterfactual + GePPO) on {title_ver}\n\n"
         f"- **Base Policy:** `base_policy={base_pol!r}` | **SMDP Arch:** `{arch}`.\n"
-        "- **5 Nut Chinh Mo Khoa RL + Auto-Export Submit:**\n"
-        "  1. **Khoa `o1_day1` (`mask=0`) + Bo `o2_tank` (`mask=0`):** Chan dut ho sut `-0.27` tai `fairbanks_2` & nhieu xuyen kenh o `O2`.\n"
-        "  2. **Mo `o1_lrn` (`not is_mon`, `train_steps=1368`, dai `[-0.35h, +0.15h]`):** Giai cuu `buf(o1_lrn)=0` & cho `OccSense` du mau chieu.\n"
-        "  3. **`RELAX_PRIOR=-1.1`, `ARX Dynamic Barrier` (`0.10-0.14K`), `relax<=0.85`:** Mo thang vung an toan ARX, bao toan `0.000000` tai `Iter 0`.\n"
-        "  4. **`beta_anchor=0.015` (o2 `0.45x`), `kl_stop=0.035`, `gamma_opt=0.55`:** Giu no sang `O2_MORN`, giam nhieu chieu ve `O1_LRN`.\n"
-        "  5. **3-Regime `O1_LRN` Gate + `o3 tank=0, guard=0` + Risk Checkpoint:** Chan lo `fairbanks`/`singapore`/`atlanta`.\n"
-        f"- **Outputs in `/kaggle/working/`:** `hierarchical_ppo_weights.json`, `{trained_sub_name}` (notebook nop bai nhung san trong so RL, `Internet=OFF`, `0 PyTorch`), `rl_train_log.txt`, `rl_val_details.csv`, `rl_option_decisions_val.csv`, `rl_snapshot_decisions.csv`.\n"
+        "- **3 Tru Cot Hoc Thuc Chat + Auto-Export Submit:**\n"
+        "  1. **Per-Step Common Random Numbers (`CRN`):** Dong bo tuyet doi hat giong Numba/NumPy/Python theo `(scenario, step)`, triet tieu `0.000000` nhieu doi luu ngoai lai.\n"
+        "  2. **Stage-1 Multi-Arm Counterfactual Gauss-Hermite (`RELAX_PRIOR=-0.35`, `ARX Dynamic Barrier`):** Nhanh doi chung truc tiep tren 20 kich ban Train (`o1_lrn`, `o2_morn`, `o2_peak`, `o3`) + toi uu ky vong kha vi 320 buoc.\n"
+        "  3. **Stage-2 Reference-Anchored Closed-Loop GePPO (`gamma_opt=0.55`):** Tinh chinh tuong tac nhieu ngay quanh neo `Stage1_CF` (`ref_model`) + chon checkpoint theo Risk Score.\n"
+        f"- **Outputs in `/kaggle/working/`:** `hierarchical_ppo_weights.json`, `{trained_sub_name}` (notebook nop bai nhung san trong so RL, `Internet=OFF`, `0 PyTorch`), `rl_train_log.txt`, `rl_val_details.csv`, `rl_option_decisions_val.csv`, `rl_snapshot_decisions.csv`, `*_crn_*.pkl.gz`.\n"
     )
 
     write_lines = "\n".join(
@@ -358,6 +356,8 @@ def build_train_ppo_notebook(version: str = "crown_v6", arch: str = "smdp_option
         "    fp = OUT_DIR / fname\n"
         "    if fp.exists():\n"
         "        print(f'Saved artifact: {fp} ({fp.stat().st_size:,} bytes)')\n"
+        "for fp in sorted(OUT_DIR.glob('*_crn_*.pkl.gz')):\n"
+        "    print(f'Saved cache: {fp} ({fp.stat().st_size:,} bytes)')\n"
     )
 
     return {

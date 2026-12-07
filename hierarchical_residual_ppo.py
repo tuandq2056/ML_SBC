@@ -30,6 +30,7 @@ import pickle
 import random
 import sys
 import time
+import zlib
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
@@ -501,7 +502,7 @@ O1_V5_DIM = 16            # v5: + log_n_zones, log_c_tot, prev_day_occ_peak, noi
 O2_V5_DIM = 18            # v5: + occ_ratio, v6_released_frac, noise_mad, morn_peak_sign, free_drift, zone_center_pos
 O3_V5_DIM = 14            # v5: + occ_ratio, v6_released_frac, noise_mad, drift_to_close_slack
 SMDP_HID_DIM = 12         # Compact low-rank nonlinear residual bottleneck
-RELAX_PRIOR_LOGIT = -1.1  # v5: zero_anchor=0.0 at mu_res=0 while reaching ~0.30 at +1 sigma (Oracle sweet spot)
+RELAX_PRIOR_LOGIT = -0.35 # v5: zero_anchor=0.0 at mu_res=0 while reaching ~0.34 at mu_res=+0.8 (responsive gradient)
 GUARD_PRIOR_LOGIT = -1.8  # v5: noise-adaptive comfort guard prior (zero_anchor = 0.0 at mu_res=0)
 
 
@@ -1653,8 +1654,21 @@ def _rollout_worker(args):
     }
 
 
+def _step_crn_seed(scen_label: str, st: int) -> int:
+    """Deterministic per-(scenario, step) seed guaranteeing strict Common Random Numbers across Base, RL & CF arms."""
+    base_h = zlib.crc32(str(scen_label).encode("utf-8")) & 0x3FFFFFFF
+    return int((base_h + (int(st) + 2) * 1000003) & 0x7FFFFFFF)
+
+
+def _seed_step_crn(scen_label: str, st: int, seed_kernel_fn) -> None:
+    s = _step_crn_seed(scen_label, st)
+    random.seed(s)
+    np.random.seed(s)
+    seed_kernel_fn(s)
+
+
 def _smdp_rollout_worker(args):
-    """Execute one episode under `SMDPOptionRuntime` (or Base when `weights_np is None`) and record option events."""
+    """Execute one episode under `SMDPOptionRuntime` (or Base when `weights_np is None`) with strict CRN seeding."""
     scen_dir_str, repo_str, data_root_str, weights_np, std_map_np, n_steps, deterministic, seed, base_key = args
     for p in (data_root_str, repo_str):
         if p and p not in sys.path:
@@ -1664,12 +1678,19 @@ def _smdp_rollout_worker(args):
     import gin
     gin.clear_config()
     from smart_buildings.evaluate import create_building_meta_data, load_hybrid_environment
+    try:
+        from smart_buildings.smart_control.simulator.stochastic_convection_simulator import _seed_kernel_rng
+    except Exception:
+        def _seed_kernel_rng(_s):
+            return None
 
     rng = np.random.default_rng(seed)
     sc_path = Path(scen_dir_str)
+    scen_label = f"{sc_path.parts[-2]}/{sc_path.parts[-1]}"
     env = load_hybrid_environment(sc_path / "config.gin")
     env.metrics_path = None
     env._occupancy_normalization_constant = 125.0
+    _seed_step_crn(scen_label, -1, _seed_kernel_rng)
     obs, _ = env.reset()
     bldg_meta = create_building_meta_data(env, sc_path)
     aspec = env.action_spec()
@@ -1698,6 +1719,7 @@ def _smdp_rollout_worker(args):
         if runtime is not None:
             runtime.step_before_action(pol, obs_arr, st=st)
         act = pol.get_action(obs_arr)
+        _seed_step_crn(scen_label, st, _seed_kernel_rng)
         obs, r, _, _, _ = env.step(act)
         step_r[st] = float(r)
         try:
@@ -1710,7 +1732,7 @@ def _smdp_rollout_worker(args):
     del env, pol
     gc.collect()
     return {
-        "scenario": f"{sc_path.parts[-2]}/{sc_path.parts[-1]}",
+        "scenario": scen_label,
         "building": sc_path.parts[-2],
         "climate": sc_path.name.split("_")[0],
         "step_r": step_r,
@@ -1718,6 +1740,338 @@ def _smdp_rollout_worker(args):
         "total_r": float(np.sum(step_r)),
         "events": events,
     }
+
+
+def _smdp_cf_oracle_worker(args):
+    """Collect exact CRN-paired Multi-Arm Counterfactual returns at SMDP option boundaries on ONE training scenario."""
+    scen_dir_str, repo_str, data_root_str, rollout_steps, base_key, arch = args
+    for p in (data_root_str, repo_str):
+        if p and p not in sys.path:
+            sys.path.insert(0, p)
+    os.chdir(data_root_str)
+
+    import gin
+    gin.clear_config()
+    from smart_buildings.evaluate import create_building_meta_data, load_hybrid_environment
+    try:
+        from smart_buildings.smart_control.simulator.stochastic_convection_simulator import _seed_kernel_rng
+    except Exception:
+        def _seed_kernel_rng(_s):
+            return None
+
+    sc_path = Path(scen_dir_str)
+    scen_label = f"{sc_path.parts[-2]}/{sc_path.parts[-1]}"
+    climate = sc_path.name.split("_")[0]
+    env = load_hybrid_environment(sc_path / "config.gin")
+    env.metrics_path = None
+    env._occupancy_normalization_constant = 125.0
+    _seed_step_crn(scen_label, -1, _seed_kernel_rng)
+    obs, _ = env.reset()
+    bldg_meta = create_building_meta_data(env, sc_path)
+    aspec = env.action_spec()
+
+    base_cls = BASE_POLICY_MAP.get(str(base_key), NextGenCrownV4Policy or NextGenApexV3CleanBasePolicy)
+    pol = base_cls(bldg_meta, aspec)
+    w_zero_act = make_zero_init_smdp_weights(seed=0, arch=str(arch))
+    w_zero_act["zero_init_identity"] = False
+    runtime = SMDPOptionRuntime(
+        SMDPOptionNumpyActor(w_zero_act),
+        base_key=str(base_key),
+        deterministic=True,
+        record_events=True,
+    )
+
+    n_steps = int(rollout_steps)
+    step_r = np.zeros(n_steps, dtype=np.float64)
+    step_cmf = np.zeros(n_steps, dtype=np.float64)
+    pending_cf: list[dict[str, Any]] = []
+
+    def _sim_branch(h_arm: int, init_pa: np.ndarray, init_rel: float, obs_start: np.ndarray, st0: int) -> tuple[float, float]:
+        env_b = _clone_env_fast(env)
+        pol_b = copy.deepcopy(pol)
+        rt_b = copy.deepcopy(runtime)
+        obs_b = obs_start.copy()
+        rt_b.cur_pa = init_pa.astype(np.float32, copy=True)
+        rt_b.cur_rel = float(init_rel)
+        n_ah = max(int(pol_b.num_ahus), 1)
+        mode_b = bool(pol_b.comfort_now_index is not None and obs_b[pol_b.comfort_now_index] > 0.5)
+        empty_b = bool(getattr(pol_b, "_cur_step_empty_relaxed", False))
+        if rt_b.cur_rel > 1e-6 and mode_b and not empty_b:
+            ma_s, _ = _compute_ahu_calm_shield(pol_b, obs_b)
+            aa_s = (rt_b.cur_rel * ma_s).astype(np.float32)
+        else:
+            aa_s = np.zeros(n_ah, dtype=np.float32)
+        _apply_policy_macro_action(pol_b, rt_b.cur_pa, aa_s, str(base_key))
+
+        tot_r = 0.0
+        tot_cmf = 0.0
+        for k in range(h_arm):
+            if k > 0:
+                rt_b.step_before_action(pol_b, obs_b, st=st0 + k)
+            act_b = pol_b.get_action(obs_b)
+            _seed_step_crn(scen_label, st0 + k, _seed_kernel_rng)
+            obs_next, r_b, _, _, _ = env_b.step(act_b)
+            obs_b = np.asarray(obs_next, dtype=float).reshape(-1)
+            tot_r += float(r_b)
+            try:
+                rr_b = env_b.reward_function.compute_reward(env_b.building.reward_info)
+                tot_cmf += float(rr_b.normalized_productivity_regret)
+            except Exception:
+                pass
+        del env_b, pol_b, rt_b
+        return tot_r, tot_cmf
+
+    for st in range(n_steps):
+        obs_arr = np.asarray(obs, dtype=float).reshape(-1)
+        prev_ev = runtime.open_event
+        runtime.step_before_action(pol, obs_arr, st=st)
+        cur_ev = runtime.open_event
+
+        if cur_ev is not None and cur_ev is not prev_ev:
+            opt_k = str(cur_ev["opt_type"])
+            cal_day = int(cur_ev["day_idx"])
+            day_ok = (cal_day in (2, 3)) if n_steps >= 600 else (cal_day >= 1)
+            m_ev = cur_ev["mask"]
+            if day_ok:
+                if opt_k == "o1_lrn" and m_ev[0] > 0.5:
+                    h_arm = min(114, n_steps - st)
+                    if h_arm >= 24:
+                        zt_chk = pol._zone_temperatures(obs_arr)
+                        cold_gap_max = float(np.max(np.maximum(float(pol.comfort_band[0]) - zt_chk, 0.0))) if zt_chk.size else 0.0
+                        oat_now = float(runtime.prev_ctx_oat)
+                        is_freeze = oat_now < -5.0 or cold_gap_max >= 1.5
+                        is_warm = oat_now >= 8.0 and cold_gap_max < 0.8
+                        knots = [-0.80, -0.40, -0.14, 0.0, 0.65]
+                        arm_res: dict[float, tuple[str, Any]] = {}
+                        for a_k in knots:
+                            if abs(a_k) < 1e-9:
+                                arm_res[a_k] = ("BASE", 0.0)
+                            elif is_freeze and a_k < -0.15:
+                                arm_res[a_k] = ("PENALTY", -0.015 * abs(a_k))
+                            elif is_warm and a_k > 0.0:
+                                arm_res[a_k] = ("BASE", 0.0)
+                            else:
+                                eff_a0 = (0.15 * a_k) if a_k >= 0.0 else a_k
+                                pa_init = np.array([eff_a0, 0.0], dtype=np.float32)
+                                arm_res[a_k] = ("SIM", _sim_branch(h_arm, pa_init, 0.0, obs_arr, st))
+                        pending_cf.append({
+                            "opt_type": opt_k,
+                            "x": cur_ev["x"].copy(),
+                            "t0": st,
+                            "h_arm": h_arm,
+                            "knots": knots,
+                            "arm_res": arm_res,
+                        })
+                elif opt_k in ("o2_morn", "o2_peak", "o3") and m_ev.size > 1 and m_ev[1] > 0.5:
+                    h_target = 57 if opt_k == "o2_morn" else (78 if opt_k == "o2_peak" else 15)
+                    h_arm = min(h_target, n_steps - st)
+                    if h_arm >= 8:
+                        knots = [0.0, 0.15, 0.35, 0.70]
+                        arm_res = {0.0: ("BASE", 0.0)}
+                        pa_zero = np.zeros(2, dtype=np.float32)
+                        for rel_v in (0.15, 0.35, 0.70):
+                            arm_res[rel_v] = ("SIM", _sim_branch(h_arm, pa_zero, rel_v, obs_arr, st))
+                        pending_cf.append({
+                            "opt_type": opt_k,
+                            "x": cur_ev["x"].copy(),
+                            "t0": st,
+                            "h_arm": h_arm,
+                            "knots": knots,
+                            "arm_res": arm_res,
+                        })
+
+        act = pol.get_action(obs_arr)
+        _seed_step_crn(scen_label, st, _seed_kernel_rng)
+        obs, r, _, _, _ = env.step(act)
+        step_r[st] = float(r)
+        try:
+            rr = env.reward_function.compute_reward(env.building.reward_info)
+            step_cmf[st] = float(rr.normalized_productivity_regret)
+        except Exception:
+            pass
+
+    out_records: list[dict[str, Any]] = []
+    for item in pending_cf:
+        t0, h_arm = int(item["t0"]), int(item["h_arm"])
+        b_r = float(np.sum(step_r[t0 : t0 + h_arm]))
+        b_cmf = float(np.sum(step_cmf[t0 : t0 + h_arm]))
+        dr_list, dcmf_list = [], []
+        for a_k in item["knots"]:
+            kind, payload = item["arm_res"][a_k]
+            if kind == "BASE":
+                dr_list.append(0.0)
+                dcmf_list.append(0.0)
+            elif kind == "PENALTY":
+                dr_list.append(float(payload))
+                dcmf_list.append(float(payload))
+            else:
+                ar_r, ar_c = payload
+                dr_list.append(float(ar_r - b_r))
+                dcmf_list.append(float(ar_c - b_cmf))
+        out_records.append({
+            "scenario": scen_label,
+            "climate": climate,
+            "opt_type": item["opt_type"],
+            "x": item["x"],
+            "knots": np.asarray(item["knots"], dtype=np.float32),
+            "dr": np.asarray(dr_list, dtype=np.float32),
+            "dcmf": np.asarray(dcmf_list, dtype=np.float32),
+        })
+
+    del env, pol
+    gc.collect()
+    return out_records
+
+
+def _fit_smdp_counterfactual_policy(
+    model,
+    cf_records: list[dict[str, Any]],
+    device,
+    steps: int = 320,
+    lr_cf: float = 0.015,
+    log_fn=None,
+) -> dict[str, Any]:
+    """Optimize SMDP heads directly on CRN-paired Multi-Arm Counterfactual reward curves via 7-pt Gauss-Hermite."""
+    import torch
+
+    gh_z = torch.tensor(
+        [-3.7504397, -2.3667594, -1.1544054, 0.0, 1.1544054, 2.3667594, 3.7504397],
+        dtype=torch.float32,
+        device=device,
+    )
+    gh_w = torch.tensor(
+        [0.00054826886, 0.030757124, 0.24012318, 0.45714286, 0.24012318, 0.030757124, 0.00054826886],
+        dtype=torch.float32,
+        device=device,
+    )
+    s0_rel = 1.0 / (1.0 + math.exp(-float(model.relax_prior)))
+    summary: dict[str, Any] = {}
+
+    for opt_k in tuple(model.heads.keys()):
+        if opt_k == "o1_day1":
+            continue
+        recs = [r for r in cf_records if r["opt_type"] == opt_k]
+        if len(recs) < 2:
+            continue
+
+        knots_np = np.asarray(recs[0]["knots"], dtype=np.float32)
+        dr_np = np.stack([r["dr"] for r in recs]).astype(np.float64)
+        dc_np = np.stack([r["dcmf"] for r in recs]).astype(np.float64)
+        x_np = np.stack([r["x"] for r in recs]).astype(np.float32)
+
+        # Risk-averse utility: 1.8x downside loss, tail-comfort cliff guard, and >2e-5 hurdle over Base
+        cmf_tail = np.maximum(0.0, -dc_np - 0.012)
+        u_np = np.where(dr_np >= 0.0, dr_np - 0.15 * cmf_tail, 1.8 * dr_np - 0.15 * cmf_tail)
+        nonzero_mask = np.abs(knots_np) > 1e-8
+        u_np[:, nonzero_mask] -= 2.0e-5
+
+        best_arm_u = np.max(u_np, axis=1)
+        n_pos = int(np.sum(best_arm_u > 1e-6))
+
+        # Climate-balanced per-scenario normalization so cooling (+0.002) & heating (+0.020) share clean gradient
+        scen_max: dict[str, float] = {}
+        for idx_r, r in enumerate(recs):
+            sn = str(r["scenario"])
+            scen_max[sn] = max(scen_max.get(sn, 0.0), float(np.max(np.abs(u_np[idx_r]))))
+        w_np = np.array(
+            [1.0 / math.sqrt(max(scen_max.get(str(r["scenario"]), 1e-3), 0.0012)) for r in recs],
+            dtype=np.float32,
+        )
+        w_np = w_np / max(float(np.mean(w_np)), 1e-6)
+        u_scale = max(float(np.percentile(np.abs(u_np), 85)), 5.0e-4)
+
+        x_t = torch.tensor(x_np, dtype=torch.float32, device=device)
+        u_mat = torch.tensor(u_np / u_scale, dtype=torch.float32, device=device)
+        u_raw_mat = torch.tensor(dr_np, dtype=torch.float32, device=device)
+        w_t = torch.tensor(w_np, dtype=torch.float32, device=device)
+
+        head = model.heads[opt_k]
+        opt_cf = torch.optim.Adam(head.parameters(), lr=float(lr_cf), eps=1e-5)
+        is_o1 = opt_k.startswith("o1")
+        sig_rob = 0.12 if is_o1 else 0.18
+
+        model.train()
+        for st_i in range(int(steps)):
+            lr_cur = float(lr_cf) * (0.15 + 0.85 * 0.5 * (1.0 + math.cos(math.pi * float(st_i) / float(max(steps, 1)))))
+            for pg in opt_cf.param_groups:
+                pg["lr"] = lr_cur
+
+            opt_cf.zero_grad()
+            x_in = x_t + 0.06 * torch.randn_like(x_t) if st_i < int(steps * 0.85) else x_t
+            mu_lat, mu_res = model.forward_latent(opt_k, x_in)
+
+            if is_o1:
+                u_q = mu_lat[:, 0:1] + sig_rob * gh_z[None, :]
+                a_q = torch.tanh(torch.clamp(u_q, -8.0, 8.0))
+                act_ch_res = mu_res[:, 0]
+                inact_pen = torch.tensor(0.0, device=device)
+            else:
+                u_q = mu_lat[:, 1:2] + sig_rob * gh_z[None, :]
+                sig_q = torch.sigmoid(u_q)
+                a_q = torch.clamp((sig_q - s0_rel) / max(1.0 - s0_rel, 1e-8), 0.0, 0.85)
+                act_ch_res = mu_res[:, 1]
+                # Keep inactive tank (ch 0) and comfort_guard (ch 2) cleanly anchored at 0.0 during Stage 1
+                inact_pen = 0.05 * (mu_res[:, 0] ** 2).mean() + (
+                    0.05 * (mu_res[:, 2] ** 2).mean() if mu_res.shape[1] >= 3 else 0.0
+                )
+
+            a_cl = torch.clamp(a_q, float(knots_np[0]), float(knots_np[-1]))
+            interp_q = torch.zeros_like(a_cl)
+            for m in range(len(knots_np) - 1):
+                k0, k1 = float(knots_np[m]), float(knots_np[m + 1])
+                in_seg = (a_cl >= k0) & (a_cl <= k1) if m == len(knots_np) - 2 else ((a_cl >= k0) & (a_cl < k1))
+                alpha = (a_cl - k0) / max(k1 - k0, 1e-8)
+                val_seg = (1.0 - alpha) * u_mat[:, m : m + 1] + alpha * u_mat[:, m + 1 : m + 2]
+                interp_q = torch.where(in_seg, val_seg, interp_q)
+
+            exp_u = (interp_q * gh_w[None, :]).sum(dim=1)
+            # Favor clean linear physics laws over high-capacity MLP memorization across the 4 train buildings
+            reg_loss = (
+                6e-4 * (head.w_lin ** 2).sum()
+                + 5e-5 * (head.b_out ** 2).sum()
+                + 4e-3 * (head.w2 ** 2).sum()
+                + 3e-4 * ((head.w1 - head.w1_init) ** 2).sum()
+                + 2e-4 * (act_ch_res ** 2).mean()
+                + inact_pen
+            )
+            loss = -(w_t * exp_u).mean() + reg_loss
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(head.parameters(), 1.0)
+            opt_cf.step()
+
+        model.eval()
+        with torch.no_grad():
+            mu_det, _ = model.forward_latent(opt_k, x_t)
+            if is_o1:
+                a_det = torch.tanh(torch.clamp(mu_det[:, 0], -8.0, 8.0))
+            else:
+                a_det = torch.clamp((torch.sigmoid(mu_det[:, 1]) - s0_rel) / max(1.0 - s0_rel, 1e-8), 0.0, 0.85)
+            a_cl_d = torch.clamp(a_det, float(knots_np[0]), float(knots_np[-1]))
+            dr_det = torch.zeros_like(a_cl_d)
+            for m in range(len(knots_np) - 1):
+                k0, k1 = float(knots_np[m]), float(knots_np[m + 1])
+                in_seg = (a_cl_d >= k0) & (a_cl_d <= k1) if m == len(knots_np) - 2 else ((a_cl_d >= k0) & (a_cl_d < k1))
+                alpha = (a_cl_d - k0) / max(k1 - k0, 1e-8)
+                dr_seg = (1.0 - alpha) * u_raw_mat[:, m] + alpha * u_raw_mat[:, m + 1]
+                dr_det = torch.where(in_seg, dr_seg, dr_det)
+            a_np = a_det.detach().cpu().numpy()
+            est_sum_dr = float(dr_det.sum().item())
+            oracle_sum_dr = float(np.sum(np.maximum(np.max(dr_np, axis=1), 0.0)))
+            summary[opt_k] = {
+                "n": len(recs),
+                "n_pos": n_pos,
+                "act_mean": float(np.mean(a_np)),
+                "act_max": float(np.max(np.abs(a_np))),
+                "est_sum_dr": est_sum_dr,
+                "oracle_sum_dr": oracle_sum_dr,
+            }
+            if log_fn is not None:
+                log_fn(
+                    f"    [Stage1 CF {opt_k:8s}] n={len(recs):2d} (win_states={n_pos:2d}) "
+                    f"| act_mean={np.mean(a_np):+.3f} |abs|_max={np.max(np.abs(a_np)):.3f} "
+                    f"| trn_cf_gain={est_sum_dr:+.4f} / oracle_ceil={oracle_sum_dr:+.4f}"
+                )
+    return summary
 
 
 def _eval_val_snapshots_worker(args):
@@ -1741,6 +2095,7 @@ def _eval_val_snapshots_worker(args):
     env = load_hybrid_environment(sc_path / "config.gin")
     env.metrics_path = None
     env._occupancy_normalization_constant = 125.0
+    _seed_step_crn(scen_label, -1, _seed_kernel_rng)
     obs, _ = env.reset()
     bldg_meta = create_building_meta_data(env, sc_path)
     aspec = env.action_spec()
@@ -1796,22 +2151,17 @@ def _eval_val_snapshots_worker(args):
                     "obs": obs_arr.copy(),
                     "pol": copy.deepcopy(pol),
                     "env": _clone_env_fast(env),
-                    "py_rng": random.getstate(),
-                    "np_rng": np.random.get_state(),
                 }
         act = pol.get_action(obs_arr)
+        _seed_step_crn(scen_label, st, _seed_kernel_rng)
         obs, _, _, _, _ = env.step(act)
 
     rows = []
     for pos_key, snap in sorted(captured.items()):
-        b_seed = 88000 + snap["step"]
         h_use = int(snap["horizon"])
         res_pair = {}
         first_act = (0.0, 0.0, 0.0, 0.0)
         for tag, use_rl in (("base", False), ("rl", True)):
-            random.setstate(snap["py_rng"])
-            np.random.set_state(snap["np_rng"])
-            _seed_kernel_rng(b_seed)
             env_b = _clone_env_fast(snap["env"])
             pol_b = copy.deepcopy(snap["pol"])
             obs_b = snap["obs"].copy()
@@ -1868,6 +2218,7 @@ def _eval_val_snapshots_worker(args):
                         aa_guard=np.zeros(n_ahus, np.float32),
                     )
                 act_b = pol_b.get_action(obs_b)
+                _seed_step_crn(scen_label, snap["step"] + k, _seed_kernel_rng)
                 obs_b, r_b, _, _, _ = env_b.step(act_b)
                 obs_b = np.asarray(obs_b, dtype=float).reshape(-1)
                 rr = env_b.reward_function.compute_reward(env_b.building.reward_info)
@@ -2165,7 +2516,15 @@ def _build_smdp_torch_policy_cls(arch: str = "smdp_options_v5"):
             raw = x @ self.w_lin + self.b_out + torch.tanh(x @ self.w1 + self.b1) @ self.w2
             return 3.5 * torch.tanh(raw / 3.5)
 
-        def ridge_penalty(self) -> torch.Tensor:
+        def ridge_penalty(self, ref_head=None) -> torch.Tensor:
+            if ref_head is not None:
+                return (
+                    1e-3 * ((self.w_lin - ref_head.w_lin) ** 2).sum()
+                    + 5e-4 * ((self.b_out - ref_head.b_out) ** 2).sum()
+                    + 4e-3 * ((self.w2 - ref_head.w2) ** 2).sum()
+                    + 5e-4 * ((self.w1 - ref_head.w1) ** 2).sum()
+                    + 1e-4 * ((self.w_lin ** 2).sum() + (self.w2 ** 2).sum())
+                )
             return (
                 1e-3 * (self.w_lin ** 2).sum()
                 + 1e-3 * (self.b_out ** 2).sum()
@@ -2320,9 +2679,10 @@ def train_smdp_options(
     val_every: int | None = None,
     precomputed_val_base: dict[str, dict[str, Any]] | None = None,
     precomputed_trn_base: dict[str, dict[str, Any]] | None = None,
+    cf_warmstart: bool = True,
     return_details: bool = False,
 ) -> Any:
-    """Train Phase-Factored SMDP Options (`smdp_options_v4`/`v5`) via Zero-Baseline GePPO + KL Anchor."""
+    """Train Phase-Factored SMDP Options (`smdp_options_v4`/`v5`) via Stage-1 CRN Counterfactual + Stage-2 GePPO."""
     import csv
     import torch
     import torch.nn as nn
@@ -2368,7 +2728,7 @@ def train_smdp_options(
         f"Phase-Factored SMDP ({arch} | Base={base_cls.name}, params={n_params}) | device={device} "
         f"| split={split_mode}(f{fold_id}) | train={len(train_scens)} scens ({train_steps}s) "
         f"| val={len(val_scens)} scens ({n_steps}s) | lr={lr:.4g} | zero_base={zero_baseline} "
-        f"| clim_bal={climate_balance} | cosine_lr={cosine_lr}"
+        f"| clim_bal={climate_balance} | cosine_lr={cosine_lr} | cf_warm={cf_warmstart}"
     )
 
     mp_method = "fork" if os.name != "nt" else "spawn"
@@ -2381,13 +2741,14 @@ def train_smdp_options(
     def _scen_label(p: Path) -> str:
         return f"{p.parts[-2]}/{p.parts[-1]}"
 
-    cache_fname = f"base_cache_{base_key}_f{fold_id}_v{int(n_steps)}_t{int(train_steps)}.pkl.gz"
+    cand_roots = [out_dir, Path(data_root), Path("/kaggle/working")]
+    if Path("/kaggle/input").exists():
+        cand_roots.extend(sorted([p for p in Path("/kaggle/input").iterdir() if p.is_dir()]))
+
+    cache_fname = f"base_cache_crn_{base_key}_f{fold_id}_v{int(n_steps)}_t{int(train_steps)}.pkl.gz"
     disk_val_cache: dict[str, dict[str, Any]] | None = None
     disk_trn_cache: dict[str, dict[str, Any]] | None = None
     if precomputed_val_base is None or precomputed_trn_base is None:
-        cand_roots = [out_dir, Path(data_root), Path("/kaggle/working")]
-        if Path("/kaggle/input").exists():
-            cand_roots.extend(sorted([p for p in Path("/kaggle/input").iterdir() if p.is_dir()]))
         for root_c in cand_roots:
             cp = root_c / cache_fname
             if cp.exists():
@@ -2396,7 +2757,7 @@ def train_smdp_options(
                         blob = pickle.load(fh)
                     disk_val_cache = blob.get("val_base_map")
                     disk_trn_cache = blob.get("trn_base_map")
-                    _log(f"Loaded Base disk cache from {cp}")
+                    _log(f"Loaded CRN Base disk cache from {cp}")
                     break
                 except Exception:
                     pass
@@ -2697,23 +3058,70 @@ def train_smdp_options(
             last_probed_iter = it_num
         return val_mean
 
-    # Separate Adam optimizer per independent SMDP Option head
+    # --- Step 0c: Stage-1 CRN Counterfactual Multi-Arm Direct Policy Learning ---
+    ref_model = None
+    if cf_warmstart and is_v5 and int(n_steps) >= 300 and int(train_steps) >= 300 and len(train_scens) > 0:
+        cf_steps = min(int(train_steps), 1045)
+        cf_cache_fname = f"cf_oracle_crn_{base_key}_f{fold_id}_t{cf_steps}.pkl.gz"
+        cf_records: list[dict[str, Any]] | None = None
+        for root_c in cand_roots:
+            cp_cf = root_c / cf_cache_fname
+            if cp_cf.exists():
+                try:
+                    with gzip.open(cp_cf, "rb") as fh:
+                        cf_records = pickle.load(fh)
+                    _log(f"Loaded Stage-1 Counterfactual cache from {cp_cf} ({len(cf_records)} states)")
+                    break
+                except Exception:
+                    cf_records = None
+        t_cf = time.time()
+        if cf_records is None:
+            with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as ex:
+                cf_tasks = [
+                    (str(s), str(repo_dir), str(data_root), int(cf_steps), base_key, arch)
+                    for s in train_scens
+                ]
+                cf_lists = list(ex.map(_smdp_cf_oracle_worker, cf_tasks))
+            cf_records = [rec for sub in cf_lists for rec in sub]
+            try:
+                cf_out = out_dir / cf_cache_fname
+                with gzip.open(cf_out, "wb", compresslevel=3) as fh:
+                    pickle.dump(cf_records, fh)
+                _log(f"  Saved Stage-1 Counterfactual cache to {cf_out} ({cf_out.stat().st_size:,} bytes)")
+            except Exception:
+                pass
+        _log(
+            f"[Iter 00c | STAGE-1 COUNTERFACTUAL MULTI-ARM DIRECT POLICY LEARNING] "
+            f"{len(cf_records)} states ({time.time()-t_cf:.1f}s)"
+        )
+        _fit_smdp_counterfactual_policy(model, cf_records, device=device, steps=320, lr_cf=0.015, log_fn=_log)
+        ref_model = copy.deepcopy(model).eval()
+        for p_ref in ref_model.parameters():
+            p_ref.requires_grad_(False)
+        _run_val_gate("Stage1_CF", -1, model.export_numpy(zero_init_identity=False), run_snapshot_xray=True)
+
+    # Separate Adam optimizer per independent SMDP Option head (Stage 2 Closed-Loop Fine-Tuning)
     opts = {k: torch.optim.Adam(model.heads[k].parameters(), lr=lr, eps=1e-5) for k in head_keys}
-    sig_rel_0 = 1.35 if is_v5 else 1.15
-    sig_rel_end = 0.60 if is_v5 else 0.55
+    if ref_model is not None:
+        sig_sym_0, sig_sym_end = 0.18, 0.09
+        sig_rel_0, sig_rel_end = 0.55, 0.25
+    else:
+        sig_sym_0, sig_sym_end = 0.32, 0.16
+        sig_rel_0 = 1.35 if is_v5 else 1.15
+        sig_rel_end = 0.60 if is_v5 else 0.55
     if is_v5:
         sigma0_map = {
-            "o1_day1": np.array([0.32], dtype=np.float32),
-            "o1_lrn": np.array([0.32], dtype=np.float32),
-            "o2_morn": np.array([0.32, sig_rel_0, sig_rel_0], dtype=np.float32),
-            "o2_peak": np.array([0.32, sig_rel_0, sig_rel_0], dtype=np.float32),
-            "o3": np.array([0.32, sig_rel_0, sig_rel_0], dtype=np.float32),
+            "o1_day1": np.array([sig_sym_0], dtype=np.float32),
+            "o1_lrn": np.array([sig_sym_0], dtype=np.float32),
+            "o2_morn": np.array([sig_sym_0, sig_rel_0, sig_rel_0], dtype=np.float32),
+            "o2_peak": np.array([sig_sym_0, sig_rel_0, sig_rel_0], dtype=np.float32),
+            "o3": np.array([sig_sym_0, sig_rel_0, sig_rel_0], dtype=np.float32),
         }
     else:
         sigma0_map = {
-            "o1": np.array([0.32], dtype=np.float32),
-            "o2": np.array([0.32, sig_rel_0], dtype=np.float32),
-            "o3": np.array([0.32, sig_rel_0], dtype=np.float32),
+            "o1": np.array([sig_sym_0], dtype=np.float32),
+            "o2": np.array([sig_sym_0, sig_rel_0], dtype=np.float32),
+            "o3": np.array([sig_sym_0, sig_rel_0], dtype=np.float32),
         }
     replay_batches: list[list[dict[str, Any]]] = []
     if val_every is None:
@@ -2724,7 +3132,7 @@ def train_smdp_options(
     for it in range(1, n_iters + 1):
         t_it = time.time()
         frac = float(it - 1) / max(float(n_iters - 1), 1.0)
-        sig_sym = 0.32 * (1.0 - frac) + 0.16 * frac
+        sig_sym = sig_sym_0 * (1.0 - frac) + sig_sym_end * frac
         sig_rel = sig_rel_0 * (1.0 - frac) + sig_rel_end * frac
         if cosine_lr and n_iters > 1:
             lr_now = float(lr) * (0.25 + 0.75 * 0.5 * (1.0 + math.cos(math.pi * float(it - 1) / float(n_iters))))
@@ -2815,6 +3223,7 @@ def train_smdp_options(
             model.eval()
             with torch.no_grad():
                 old_mu_t, _ = model.forward_latent(opt_k, x_t)
+                ref_mu_t = ref_model.forward_latent(opt_k, x_t)[0] if ref_model is not None else None
                 behav_lp_t = -0.5 * ((u_t - b_mu_t) / b_std_t) ** 2 - torch.log(b_std_t)
                 old_lp_t = -0.5 * ((u_t - old_mu_t) / cur_std_t) ** 2 - torch.log(cur_std_t)
                 rho_ref_t = torch.clamp(torch.exp(torch.clamp(old_lp_t - behav_lp_t, -4.0, 4.0)), 0.5, 2.0)
@@ -2822,10 +3231,11 @@ def train_smdp_options(
             model.train()
             opt_adam = opts[opt_k]
             kl_k = 0.0
+            ref_head_k = ref_model.heads[opt_k] if ref_model is not None else None
             for _ in range(ppo_epochs):
                 opt_adam.zero_grad()
                 mu_lat, mu_res = model.forward_latent(opt_k, x_t)
-                loss_k = model.heads[opt_k].ridge_penalty()
+                loss_k = model.heads[opt_k].ridge_penalty(ref_head=ref_head_k)
                 any_active = False
 
                 for j in range(n_ch):
@@ -2858,7 +3268,8 @@ def train_smdp_options(
                     surr2 = torch.clamp(ratio_j, r_ref_j * (1.0 - clip_eps), r_ref_j * (1.0 + clip_eps)) * adv_j
                     p_loss_j = -torch.min(surr1, surr2).mean()
                     beta_mult = 0.45 if opt_k.startswith("o2") else (0.55 if opt_k == "o3" else 1.0)
-                    kl_anc_j = float(beta_anchor) * beta_mult * (0.5 * (mu_res[act_idx, j] ** 2) / (sig0_t[j] ** 2)).mean()
+                    anc_diff_j = (mu_lat[act_idx, j] - ref_mu_t[act_idx, j]) if ref_mu_t is not None else mu_res[act_idx, j]
+                    kl_anc_j = float(beta_anchor) * beta_mult * (0.5 * (anc_diff_j ** 2) / (sig0_t[j] ** 2)).mean()
                     loss_k = loss_k + p_loss_j + kl_anc_j
 
                 loss_k.backward()

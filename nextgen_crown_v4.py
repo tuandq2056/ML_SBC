@@ -1037,7 +1037,8 @@ class NextGenCrownV4Policy(NextGenApexV3CleanBasePolicy):
                     in_tight_eod = 0.0 < rem_close <= 0.50
                     r_scale_hi = (0.06 if float(self._cur_oat_c) >= 22.0 else 0.14) if in_tight_eod else 0.10
                     r_scale_lo = 0.12 if in_tight_eod else 0.08
-                    warm_or_eod_low = (self._cur_oat_c >= 10.0) or (0.0 < rem_close <= 0.50)
+                    warm_low_ok = float(self._cur_oat_c) >= 19.0
+                    lo_buf = 0.045 if in_tight_eod else 0.10
                     rel_z = getattr(self, "_occ_active_released", None)
                     has_rel = rel_z is not None and len(rel_z) == self.n_zones and bool(np.any(rel_z))
                     for ahu_i, grp in enumerate(self.groups):
@@ -1060,7 +1061,7 @@ class NextGenCrownV4Policy(NextGenApexV3CleanBasePolicy):
                         high[grp] = np.where(cz, np.minimum(safe_hi_ceil, hi_g + r_scale_hi * u_rel), hi_g)
 
                         lo_g = low[grp]
-                        cz_lo = cz if warm_or_eod_low else (cz & (temperature[grp] >= cb_lo + drift_guard_lo[grp] + 0.06))
+                        cz_lo = cz if warm_low_ok else (cz & (temperature[grp] >= cb_lo + drift_guard_lo[grp] + lo_buf))
                         if np.any(cz_lo):
                             safe_lo_floor = np.minimum(lo_g, cb_lo + drift_guard_lo[grp])
                             low[grp] = np.where(cz_lo, np.maximum(safe_lo_floor, lo_g - r_scale_lo * u_rel), lo_g)
