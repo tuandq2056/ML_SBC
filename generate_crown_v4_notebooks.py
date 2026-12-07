@@ -370,8 +370,8 @@ def build_train_ppo_notebook(version: str = "crown_v6", arch: str = "smdp_option
             "kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
             "language_info": {"name": "python", "version": "3.12.0"},
             "kaggle": {
-                "accelerator": "none",
-                "isGpuEnabled": False,
+                "accelerator": "gpu",
+                "isGpuEnabled": True,
                 "isInternetEnabled": True,
                 "language": "python",
                 "sourceType": "notebook",
@@ -761,8 +761,8 @@ def build_ablation_rl_notebook() -> dict:
             "kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
             "language_info": {"name": "python", "version": "3.12.0"},
             "kaggle": {
-                "accelerator": "none",
-                "isGpuEnabled": False,
+                "accelerator": "gpu",
+                "isGpuEnabled": True,
                 "isInternetEnabled": True,
                 "language": "python",
                 "sourceType": "notebook",

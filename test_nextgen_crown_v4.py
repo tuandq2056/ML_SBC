@@ -564,10 +564,10 @@ def test_crown_v4_notebooks_ast_metadata_zero_torch_and_extraction():
         assert iso_res.returncode == 0, f"Isolated notebook import failed:\n{iso_res.stderr}"
         assert "ISOLATED_OK nextgen_crown_v6 crown_v6_hierarchical_ppo" in iso_res.stdout
 
-    # 2. Updated CPU-only PPO training notebook
+    # 2. Updated GPU PPO training notebook
     trn_nb = json.loads(trn_nb_path.read_text(encoding="utf-8"))
     trn_kmeta = trn_nb["metadata"]["kaggle"]
-    assert trn_kmeta["isGpuEnabled"] is False
+    assert trn_kmeta["isGpuEnabled"] is True
     assert trn_kmeta["isInternetEnabled"] is True
     trn_code = [c for c in trn_nb["cells"] if c["cell_type"] == "code"]
     assert len(trn_code) == 2
