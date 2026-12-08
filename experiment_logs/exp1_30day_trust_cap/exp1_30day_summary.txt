@@ -1,0 +1,9 @@
+EXP1 30-DAY ROLLOUT (8640 steps, Fold-1 10 unseen scenarios) | elapsed=6603.1s
+====================================================================================================
+Base CrownV6_Base_0RL : 30d mean_R = -38.01451
+010ac57_Stage1CF_cap1.00  | mean_dR=+0.00359 | sum_dCmf=-0.00752 | W/L=7/3 | worst=-0.00218 (building_train_5/fairbanks_5)
+   Weekly mean dR : W1=+0.00051 | W2=+0.00321 | W3=-0.00201 | W4+=+0.00187
+   Weekly sum dCmf: W1=+0.00076 | W2=-0.00088 | W3=-0.00436 | W4+=-0.00305
+010ac57_Stage1CF_cap0.45  | mean_dR=+0.00041 | sum_dCmf=-0.00214 | W/L=5/5 | worst=-0.00312 (building_train_2/fairbanks_2)
+   Weekly mean dR : W1=-0.00060 | W2=+0.00326 | W3=-0.00225 | W4+=+0.00000
+   Weekly sum dCmf: W1=-0.00093 | W2=+0.00202 | W3=-0.00319 | W4+=-0.00003
