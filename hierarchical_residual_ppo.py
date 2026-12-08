@@ -968,6 +968,7 @@ class SMDPOptionRuntime:
         std_map: dict[str, np.ndarray] | None = None,
         rng: np.random.Generator | None = None,
         record_events: bool = False,
+        online_adapt: bool | None = None,
     ):
         self.actor = actor
         self.base_key = str(base_key)
@@ -975,6 +976,7 @@ class SMDPOptionRuntime:
         self.std_map = std_map or {}
         self.rng = rng
         self.record_events = bool(record_events)
+        self.online_adapt = bool(deterministic) if online_adapt is None else bool(online_adapt)
         self.reset()
 
     def reset(self):
@@ -995,8 +997,38 @@ class SMDPOptionRuntime:
         self.last_ctx_step = 0
         self.open_event: dict[str, Any] | None = None
         self.events: list[dict[str, Any]] = []
+        # Test-Time Online Safe Calibration state (per-building, causal, Pure NumPy)
+        self.opt_trust: dict[str, float] = {
+            "o1_lrn": 0.65,
+            "o2_morn": 0.50,
+            "o2_peak": 0.65,
+            "o3": 0.50,
+        }
+        self.opt_viols: dict[str, int] = {"o1_lrn": 0, "o2_morn": 0, "o2_peak": 0, "o3": 0}
+        self.ahu_trust: np.ndarray | None = None
+        self.ahu_viols: np.ndarray | None = None
+        self.cur_opt_key: str | None = None
+        self.cur_opt_steps = 0
+        self.cur_opt_viol_hit = False
+        self.cur_opt_min_margin = 9.9
+        self.last_o1_intervened = False
 
     def _close_open_event(self, st: int):
+        if (
+            self.online_adapt
+            and self.cur_opt_key in self.opt_trust
+            and self.cur_opt_key != "o1_lrn"
+            and self.cur_opt_steps >= 6
+            and (not self.cur_opt_viol_hit)
+            and self.cur_opt_min_margin >= 0.04
+        ):
+            self.opt_trust[self.cur_opt_key] = min(1.0, self.opt_trust[self.cur_opt_key] + 0.12)
+            if self.ahu_trust is not None:
+                self.ahu_trust = np.minimum(1.0, self.ahu_trust + 0.05)
+        self.cur_opt_key = None
+        self.cur_opt_steps = 0
+        self.cur_opt_viol_hit = False
+        self.cur_opt_min_margin = 9.9
         if self.open_event is not None:
             self.open_event["t_end"] = int(st)
             self.events.append(self.open_event)
@@ -1008,6 +1040,9 @@ class SMDPOptionRuntime:
             pol._ensure_occ_sensed(obs_arr)
 
         n_ahus = max(int(pol.num_ahus), 1)
+        if self.ahu_trust is None or self.ahu_trust.size != n_ahus:
+            self.ahu_trust = np.ones(n_ahus, dtype=np.float32)
+            self.ahu_viols = np.zeros(n_ahus, dtype=np.int32)
         if pol.occupancy_index is not None and pol.occupancy_index < obs_arr.size:
             occ_now = _safe_float(obs_arr[pol.occupancy_index], 0.0)
             if occ_now > 0.0:
@@ -1035,6 +1070,7 @@ class SMDPOptionRuntime:
             self.prev_arr_deficit = self.cur_day_arr_deficit
             self.cur_day_arr_deficit = 0.0
             self.cur_day_arr_recorded = False
+            self.last_o1_intervened = False
             self.cur_day_idx = cal_day
         day_end_st = int(round(((cal_day + 1) * 24.0 - self.hr0_offset) * 12.0))
         rem_open = (pol.start_hour - hr) % 24.0
@@ -1046,7 +1082,17 @@ class SMDPOptionRuntime:
         if mode and not empty_rel:
             if not self.cur_day_arr_recorded:
                 zt_arr = pol._zone_temperatures(obs_arr)
-                self.cur_day_arr_deficit = float(np.mean(np.maximum(float(pol.comfort_band[0]) - zt_arr, 0.0))) if zt_arr.size else 0.0
+                arr_gaps = np.maximum(float(pol.comfort_band[0]) - zt_arr, 0.0) if zt_arr.size else np.zeros(1)
+                self.cur_day_arr_deficit = float(np.mean(arr_gaps))
+                arr_max = float(np.max(arr_gaps))
+                if self.online_adapt and self.last_o1_intervened:
+                    if arr_max > 0.20:
+                        self.opt_trust["o1_lrn"] = 0.0
+                    elif arr_max > 0.02 or self.cur_day_arr_deficit > self.prev_arr_deficit + 0.005:
+                        self.opt_viols["o1_lrn"] += 1
+                        self.opt_trust["o1_lrn"] = 0.0 if self.opt_viols["o1_lrn"] >= 2 else self.opt_trust["o1_lrn"] * 0.25
+                    elif arr_max <= 0.005:
+                        self.opt_trust["o1_lrn"] = min(1.0, self.opt_trust["o1_lrn"] + 0.15)
                 self.cur_day_arr_recorded = True
             self.eod_settle_rem = 3
             if 0.0 < rem_close <= 0.75:
@@ -1130,9 +1176,15 @@ class SMDPOptionRuntime:
                     opt_key, x_ctx, deterministic=self.deterministic, std_vec=s_vec, rng=self.rng
                 )
 
+                self.cur_opt_key = opt_key
+                self.cur_opt_steps = 0
+                self.cur_opt_viol_hit = False
+                self.cur_opt_min_margin = 9.9
+                trust_k = float(self.opt_trust.get(opt_key, 1.0)) if self.online_adapt else 1.0
+
                 act_rec = (act * mask).astype(np.float32, copy=True)
                 if opt_key.startswith("o1"):
-                    raw_a0 = float(act[0] * mask[0])
+                    raw_a0 = float(act[0] * mask[0]) * trust_k
                     if opt_key == "o1_lrn" and abs(raw_a0) > 1e-8:
                         zt_chk = pol._zone_temperatures(obs_arr)
                         cold_gap_max = float(np.max(np.maximum(float(pol.comfort_band[0]) - zt_chk, 0.0))) if zt_chk.size else 0.0
@@ -1140,20 +1192,21 @@ class SMDPOptionRuntime:
                         if (oat_now < -5.0 or cold_gap_max >= 1.5) and raw_a0 < -0.15:
                             # Deep freeze (e.g. Fairbanks): cap delay at -0.0525h (sweet spot) and block -0.18h cliff
                             raw_a0 = -0.15
-                            act_rec[0] = -0.15
                         elif oat_now >= 8.0 and cold_gap_max < 0.8 and raw_a0 > 0.0:
                             raw_a0 = 0.0
-                            act_rec[0] = 0.0
+                    act_rec[0] = float(raw_a0)
+                    if opt_key == "o1_lrn":
+                        self.last_o1_intervened = abs(raw_a0) > 1e-4
                     eff_a0 = (0.15 * raw_a0) if (opt_key == "o1_lrn" and raw_a0 >= 0.0) else raw_a0
                     self.cur_pa = np.array([eff_a0, 0.0], dtype=np.float32)
                     self.cur_rel = 0.0
                     self.cur_guard = 0.0
                 else:
                     self.cur_pa = np.array([0.0, float(act[0] * mask[0])], dtype=np.float32)
-                    raw_rel = float(act[1] * mask[1])
+                    raw_rel = float(act[1] * mask[1]) * trust_k
                     if self.actor.is_v5 and raw_rel > 0.85:
                         raw_rel = 0.85
-                        act_rec[1] = 0.85
+                    act_rec[1] = float(raw_rel)
                     self.cur_rel = raw_rel
                     self.cur_guard = float(act[2] * mask[2]) if (act.size >= 3 and mask.size >= 3) else 0.0
 
@@ -1180,8 +1233,45 @@ class SMDPOptionRuntime:
             aa_guard_use = np.zeros(n_ahus, dtype=np.float32)
         else:
             pa_use = self.cur_pa
+            if self.online_adapt and self.cur_rel > 1e-6 and mode and not empty_rel:
+                zt_live = pol._zone_temperatures(obs_arr)
+                if zt_live.size:
+                    cb_lo, cb_hi = float(pol.comfort_band[0]), float(pol.comfort_band[1])
+                    rel_z = getattr(pol, "_occ_active_released", None)
+                    has_rel = rel_z is not None and len(rel_z) == zt_live.size
+                    self.cur_opt_steps += 1
+                    any_viol = False
+                    for ak in range(n_ahus):
+                        grp = pol.groups[ak] if ak < len(pol.groups) else np.empty(0, dtype=int)
+                        if not grp.size:
+                            continue
+                        occ_grp = grp[~rel_z[grp]] if has_rel else grp
+                        if not occ_grp.size:
+                            continue
+                        tg = zt_live[occ_grp]
+                        viol_k = float(np.max(np.maximum(cb_lo - tg, 0.0) + np.maximum(tg - cb_hi, 0.0)))
+                        margin_k = float(min(np.min(tg - cb_lo), np.min(cb_hi - tg)))
+                        self.cur_opt_min_margin = min(self.cur_opt_min_margin, margin_k)
+                        if viol_k > 1e-4:
+                            any_viol = True
+                            self.ahu_viols[ak] += 1
+                            self.ahu_trust[ak] = 0.0 if self.ahu_viols[ak] >= 2 else self.ahu_trust[ak] * 0.25
+                        elif margin_k < 0.015:
+                            self.ahu_trust[ak] = self.ahu_trust[ak] * 0.85
+                    if any_viol:
+                        self.cur_opt_viol_hit = True
+                        if self.cur_opt_key in self.opt_trust:
+                            self.opt_viols[self.cur_opt_key] += 1
+                            self.opt_trust[self.cur_opt_key] = (
+                                0.0
+                                if self.opt_viols[self.cur_opt_key] >= 2
+                                else self.opt_trust[self.cur_opt_key] * 0.40
+                            )
+                        self.cur_rel = 0.0
             if self.cur_rel > 1e-6 and mode and not empty_rel:
                 ma_step, _ = _compute_ahu_calm_shield(pol, obs_arr)
+                if self.online_adapt and self.ahu_trust is not None:
+                    ma_step = ma_step * self.ahu_trust
                 aa_use = (self.cur_rel * ma_step).astype(np.float32)
             else:
                 aa_use = np.zeros(n_ahus, dtype=np.float32)
@@ -1970,10 +2060,9 @@ def _fit_smdp_counterfactual_policy(
         dc_np = np.stack([r["dcmf"] for r in recs]).astype(np.float64)
         x_np = np.stack([r["x"] for r in recs]).astype(np.float32)
 
-        # Risk-averse utility: 1.8x downside loss, tail-comfort cliff guard (tighter at EOD), and >2e-5 hurdle
-        cmf_thr = 0.004 if opt_k == "o3" else 0.012
-        cmf_tail = np.maximum(0.0, -dc_np - cmf_thr)
-        u_np = np.where(dr_np >= 0.0, dr_np - 0.15 * cmf_tail, 1.8 * dr_np - 0.15 * cmf_tail)
+        # Risk-averse Zero-Comfort-Debt utility: 2.0x downside loss, 4.0x comfort excess penalty beyond 0.001, and >2e-5 hurdle
+        cmf_excess = np.maximum(0.0, -dc_np - 0.001)
+        u_np = np.where(dr_np >= 0.0, dr_np - 4.0 * cmf_excess, 2.0 * dr_np - 4.0 * cmf_excess)
         nonzero_mask = np.abs(knots_np) > 1e-8
         u_np[:, nonzero_mask] -= 2.0e-5
 
@@ -2925,13 +3014,14 @@ def train_smdp_options(
         val_mean = float(np.mean([r["total_r"] for r in val_res]))
         latest_val = val_mean
         diffs = [r["total_r"] - base_val_map[r["scenario"]]["total_r"] for r in val_res]
+        total_dcmf = float(sum(float(np.sum(r["step_cmf"] - base_val_map[r["scenario"]]["step_cmf"])) for r in val_res))
         gain_vs_base = val_mean - base_val
         worst_d = float(min(diffs)) if diffs else 0.0
         wins = sum(1 for d in diffs if d > 1e-5)
         losses = sum(1 for d in diffs if d < -1e-5)
         _log(
             f"  >>> [{tag}] VAL OOF ({len(val_scens)} unseen scens): {val_mean:.4f} "
-            f"| gain_vs_{base_cls.name}={gain_vs_base:+.4f} | W/L={wins}/{losses} | worst={worst_d:+.4f} ({time.time()-t_v:.1f}s)"
+            f"| gain_vs_{base_cls.name}={gain_vs_base:+.4f} | d_cmf={total_dcmf:+.4f} | W/L={wins}/{losses} | worst={worst_d:+.4f} ({time.time()-t_v:.1f}s)"
         )
 
         ph_agg: dict[str, dict[str, float]] = {}
@@ -3048,7 +3138,12 @@ def train_smdp_options(
 
         cand_score = val_mean - 0.25 * max(0.0, -worst_d)
         best_score = best_val - 0.25 * max(0.0, -float(best_summary.get("worst_d", 0.0)))
-        is_best = (cand_score > best_score + 1e-6) and (worst_d >= -0.02)
+        is_best = (
+            (cand_score > best_score + 1e-6)
+            and (worst_d >= -0.005)
+            and (wins >= losses + 2)
+            and (total_dcmf >= -0.003)
+        )
         if is_best:
             best_val = val_mean
             best_iter = it_num
