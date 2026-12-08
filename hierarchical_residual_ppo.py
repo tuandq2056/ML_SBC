@@ -800,8 +800,18 @@ def extract_smdp_option_context(
         relax_mean = float(np.mean(relax_arr)) / 0.04 if (relax_arr is not None and len(relax_arr) > 0) else 0.0
         zt_occ_std_norm = float(np.std(zt_occ)) / 1.5 if zt_occ.size >= 2 else 0.0
         hist = getattr(pol, "history", None)
-        last_reheat_kw = float(np.sum(hist[-1]["reheat"])) * 0.001 if hist else 0.0
-        cool_active = bool(hist and np.any(hist[-1]["supply"] < hist[-1]["mixed"] - 0.1))
+        last_h = hist[-1] if hist else None
+        last_reheat_kw = float(np.sum(last_h["reheat"])) * 0.001 if (last_h and "reheat" in last_h) else 0.0
+        if last_h and "supply" in last_h:
+            recirc_max = float(getattr(pol, "MAX_RECIRCULATION", 0.7))
+            out_ref = last_h["outside"] if ("outside" in last_h and np.shape(last_h["outside"]) == zt.shape) else oat_k
+            cool_ref = last_h["mixed"] if "mixed" in last_h else (recirc_max * zt + (1.0 - recirc_max) * out_ref)
+            if np.shape(last_h["supply"]) == np.shape(cool_ref):
+                cool_active = bool(np.any(last_h["supply"] < cool_ref - 0.1))
+            else:
+                cool_active = bool(float(np.mean(last_h["supply"])) < float(np.mean(cool_ref)) - 0.1)
+        else:
+            cool_active = False
         reheat_conflict_norm = min(last_reheat_kw / 25.0, 2.0) if cool_active else (last_reheat_kw / 50.0)
         slot11 = zt_occ_std_norm if is_v5 else relax_mean
         base12 = [

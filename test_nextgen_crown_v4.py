@@ -36,9 +36,11 @@ from hierarchical_residual_ppo import (
     CrownV4HierarchicalRLPolicy,
     CrownV5HierarchicalRLPolicy,
     CrownV6HierarchicalRLPolicy,
+    SMDPOptionRuntime,
     _apply_policy_macro_action,
     _compute_ahu_calm_shield,
     compute_telescoping_smdp_returns,
+    extract_smdp_option_context,
     make_zero_init_entity_weights,
     make_zero_init_smdp_weights,
 )
@@ -833,4 +835,29 @@ def test_crown_v6_smdp_v5_parity_and_auto_embedded_submit_notebook(env_and_meta)
         assert "torch" not in gc2
         assert "'arch': 'smdp_options_v5'" in gc2
         assert "INLINE_RL_WEIGHTS = None" not in gc2
+
+
+def test_crown_v6_smdp_v5_context_and_online_calibration_no_keyerror(env_and_meta):
+    env, meta = env_and_meta
+    w_v5 = make_zero_init_smdp_weights(seed=29, arch="smdp_options_v5")
+    w_v5["zero_init_identity"] = False
+    w_v5["o2_morn"]["b_out"][1] = 0.25
+    w_v5["o2_peak"]["b_out"][1] = 0.25
+    pol = CrownV6HierarchicalRLPolicy(meta, env.action_space, weights=w_v5)
+
+    obs, _ = env.reset()
+    act = pol.get_action(obs)
+    assert len(pol.history) >= 1
+    assert "mixed" not in pol.history[-1]
+
+    obs_arr = np.asarray(obs, dtype=float).reshape(-1)
+    for opt_k in ("o1_day1", "o1_lrn", "o2_morn", "o2_peak", "o3"):
+        x_ctx, _ = extract_smdp_option_context(pol, obs_arr, opt_k, prev_oat_c=None, arch="smdp_options_v5")
+        assert np.all(np.isfinite(x_ctx))
+
+    rt_det = SMDPOptionRuntime(actor=None, base_key="crown_v6", deterministic=True)
+    rt_exp = SMDPOptionRuntime(actor=None, base_key="crown_v6", deterministic=False)
+    assert rt_det.online_adapt is True
+    assert rt_exp.online_adapt is False
+
 
