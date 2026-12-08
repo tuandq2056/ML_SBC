@@ -1,0 +1,129 @@
+Phase-Factored SMDP (smdp_options_v5 | Base=nextgen_crown_v6, params=1369) | device=cpu | split=building_fold(f1) | train=20 scens (1368s) | val=10 scens (2016s) | lr=0.0025 | zero_base=True | clim_bal=True | cosine_lr=True | cf_warm=True
+Loaded CRN Base disk cache from /home/meoluoi/sbc_persist/out/base_cache_crn_crown_v6_f1_v2016_t1368.pkl.gz
+[Iter 00a | VAL BASE nextgen_crown_v6] val_mean_2016 = -9.6956 (CACHED)
+    building_train_2/atlanta_3    :  -4.2127
+    building_train_2/denver_8     :  -9.2056
+    building_train_2/fairbanks_2  : -27.6960
+    building_train_2/phoenix_6    : -15.4529
+    building_train_2/singapore_1  :  -8.6306
+    building_train_5/atlanta_6    :  -9.2046
+    building_train_5/denver_3     :  -6.7747
+    building_train_5/fairbanks_5  :  -2.8253
+    building_train_5/phoenix_1    :  -2.7731
+    building_train_5/singapore_4  : -10.1805
+[Iter 00b | TRAIN CONTROL-VARIATE CACHE] 20 train scens (mean=-10.0638) [CACHED]
+Loaded Stage-1 Counterfactual cache from /home/meoluoi/sbc_persist/out/cf_oracle_crn2_crown_v6_f1_t1045.pkl.gz (132 states)
+[Iter 00c | STAGE-1 COUNTERFACTUAL MULTI-ARM DIRECT POLICY LEARNING] 132 states (0.0s)
+    [Stage1 CF o1_lrn  ] n=15 (win_states= 3) | act_mean=+0.318 |abs|_max=0.461 | trn_cf_gain=-0.0002 / oracle_ceil=+0.0388
+    [Stage1 CF o2_morn ] n=39 (win_states=24) | act_mean=+0.287 |abs|_max=0.850 | trn_cf_gain=+0.0159 / oracle_ceil=+0.0191
+    [Stage1 CF o2_peak ] n=39 (win_states=26) | act_mean=+0.211 |abs|_max=0.786 | trn_cf_gain=+0.1384 / oracle_ceil=+0.1429
+    [Stage1 CF o3      ] n=39 (win_states=33) | act_mean=+0.485 |abs|_max=0.818 | trn_cf_gain=+0.0038 / oracle_ceil=+0.0046
+  >>> [Stage1_CF] VAL OOF (10 unseen scens): -9.6949 | gain_vs_nextgen_crown_v6=+0.0007 | d_cmf=+0.0010 | W/L=7/2 | worst=-0.0005 (536.3s)
+      building_train_2/atlanta_3  : d_r=+0.0019 | pre=+0.023h tank=+0.00K rel=0.077 grd=0.000
+      building_train_2/denver_8   : d_r=+0.0004 | pre=+0.012h tank=+0.00K rel=0.036 grd=0.000
+      building_train_2/fairbanks_2: d_r=+0.0003 | pre=+0.002h tank=+0.00K rel=0.051 grd=0.000
+      building_train_2/phoenix_6  : d_r=+0.0003 | pre=+0.000h tank=+0.00K rel=0.179 grd=0.000
+      building_train_2/singapore_1: d_r=-0.0005 | pre=+0.000h tank=+0.00K rel=0.132 grd=0.000
+      building_train_5/atlanta_6  : d_r=+0.0032 | pre=+0.000h tank=+0.00K rel=0.152 grd=0.000
+      building_train_5/denver_3   : d_r=+0.0018 | pre=+0.012h tank=+0.00K rel=0.049 grd=0.000
+      building_train_5/fairbanks_5: d_r=+0.0001 | pre=+0.000h tank=+0.00K rel=0.112 grd=0.000
+      building_train_5/phoenix_1  : d_r=-0.0001 | pre=+0.015h tank=+0.00K rel=0.018 grd=0.000
+      building_train_5/singapore_4: d_r=+0.0000 | pre=+0.000h tank=+0.00K rel=0.138 grd=0.000
+    [SMDP Telescoping Option Diagnostics across unseen scenarios]
+      O1_PRECOND_DAY1  ( 10 opts): sum_dr=+0.0000 sum_dcmf=+0.0000 | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000
+      O1_PRECOND_LRN   ( 40 opts): sum_dr=-0.0012 sum_dcmf=+0.0009 | pre=+0.011h tank=+0.00K rel=0.000 grd=0.000
+      O2_OCC_MORN      ( 48 opts): sum_dr=+0.0009 sum_dcmf=+0.0011 | pre=+0.000h tank=+0.00K rel=0.045 grd=0.000
+      O2_OCC_PEAK      ( 48 opts): sum_dr=+0.0037 sum_dcmf=-0.0010 | pre=+0.000h tank=+0.00K rel=0.040 grd=0.000
+      O3_EOD_COAST     ( 48 opts): sum_dr=+0.0040 sum_dcmf=-0.0000 | pre=+0.000h tank=+0.00K rel=0.201 grd=0.000
+      P0_PASSIVE       (  -     ): sum_dr=-0.0000 sum_dcmf=+0.0000
+  >>> NEW BEST saved to /home/meoluoi/sbc_persist/out/hierarchical_ppo_weights.json (12,535 bytes)
+  [SMDP Snapshot X-Ray @ Stage1_CF] (210.6s):
+    building_train_2/fairbanks_2 | O1_PRECOND_DAY1  (510m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000
+    building_train_2/fairbanks_2 | O1_PRECOND_LRN   (510m) | pre=-0.010h tank=+0.00K rel=0.000 grd=0.000 | d_r=-0.0071 d_cmf=-0.0202
+    building_train_2/fairbanks_2 | O2_OCC_MORN      (270m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000
+    building_train_2/fairbanks_2 | O2_OCC_PEAK      (270m) | pre=+0.000h tank=+0.00K rel=0.114 grd=0.000 | d_r=+0.0001 d_cmf=-0.0000
+    building_train_2/fairbanks_2 | O3_EOD_COAST     ( 90m) | pre=+0.000h tank=+0.00K rel=0.052 grd=0.000 | d_r=-0.0000 d_cmf=+0.0000
+    building_train_2/denver_8    | O1_PRECOND_DAY1  (510m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000
+    building_train_2/denver_8    | O1_PRECOND_LRN   (510m) | pre=+0.025h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000
+    building_train_2/denver_8    | O2_OCC_MORN      (270m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000
+    building_train_2/denver_8    | O2_OCC_PEAK      (270m) | pre=+0.000h tank=+0.00K rel=0.037 grd=0.000 | d_r=-0.0000 d_cmf=-0.0001
+    building_train_2/denver_8    | O3_EOD_COAST     ( 90m) | pre=+0.000h tank=+0.00K rel=0.039 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000
+[Iter 01/10] trn_d_r_vs_base=+0.0045 | buf=(o1_day1=10 o1_lrn=30 o2_morn=37 o2_peak=37 o3=37) | kl=(0.0000,0.0698,0.0242,0.0311,0.0485) | sig=(0.18,0.55) | 213.2s
+[Iter 02/10] trn_d_r_vs_base=+0.0173 | buf=(o1_day1=20 o1_lrn=60 o2_morn=76 o2_peak=76 o3=76) | kl=(0.0000,0.0520,0.0286,0.0317,0.0366) | sig=(0.17,0.52) | 214.8s
+[Iter 03/10] trn_d_r_vs_base=+0.0051 | buf=(o1_day1=20 o1_lrn=60 o2_morn=77 o2_peak=77 o3=77) | kl=(0.0000,0.0028,0.0178,0.0257,0.0354) | sig=(0.16,0.48) | 196.8s
+[Iter 04/10] trn_d_r_vs_base=+0.0084 | buf=(o1_day1=20 o1_lrn=60 o2_morn=76 o2_peak=76 o3=76) | kl=(0.0000,0.0071,0.0084,0.0298,0.0424) | sig=(0.15,0.45) | 228.6s
+[Iter 05/10] trn_d_r_vs_base=+0.0066 | buf=(o1_day1=20 o1_lrn=60 o2_morn=77 o2_peak=77 o3=77) | kl=(0.0000,0.0405,0.0165,0.0163,0.0395) | sig=(0.14,0.42) | 230.6s
+  >>> [Iter 05] VAL OOF (10 unseen scens): -9.6973 | gain_vs_nextgen_crown_v6=-0.0017 | d_cmf=-0.0265 | W/L=5/5 | worst=-0.0090 (598.3s)
+      building_train_2/atlanta_3  : d_r=+0.0016 | pre=+0.018h tank=+0.00K rel=0.089 grd=0.001
+      building_train_2/denver_8   : d_r=-0.0041 | pre=+0.005h tank=+0.00K rel=0.028 grd=0.030
+      building_train_2/fairbanks_2: d_r=-0.0049 | pre=-0.013h tank=+0.00K rel=0.041 grd=0.045
+      building_train_2/phoenix_6  : d_r=-0.0090 | pre=+0.000h tank=+0.00K rel=0.197 grd=0.027
+      building_train_2/singapore_1: d_r=-0.0005 | pre=+0.000h tank=+0.00K rel=0.170 grd=0.024
+      building_train_5/atlanta_6  : d_r=+0.0000 | pre=+0.000h tank=+0.00K rel=0.178 grd=0.025
+      building_train_5/denver_3   : d_r=+0.0015 | pre=+0.010h tank=+0.00K rel=0.053 grd=0.022
+      building_train_5/fairbanks_5: d_r=+0.0000 | pre=+0.000h tank=+0.00K rel=0.131 grd=0.007
+      building_train_5/phoenix_1  : d_r=+0.0006 | pre=+0.012h tank=+0.00K rel=0.020 grd=0.010
+      building_train_5/singapore_4: d_r=-0.0019 | pre=+0.000h tank=+0.00K rel=0.170 grd=0.027
+    [SMDP Telescoping Option Diagnostics across unseen scenarios]
+      O1_PRECOND_DAY1  ( 10 opts): sum_dr=+0.0000 sum_dcmf=+0.0000 | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000
+      O1_PRECOND_LRN   ( 40 opts): sum_dr=+0.0306 sum_dcmf=-0.0257 | pre=+0.005h tank=+0.00K rel=0.000 grd=0.000
+      O2_OCC_MORN      ( 48 opts): sum_dr=-0.0396 sum_dcmf=+0.0017 | pre=+0.000h tank=+0.00K rel=0.045 grd=0.023
+      O2_OCC_PEAK      ( 48 opts): sum_dr=-0.0125 sum_dcmf=-0.0019 | pre=+0.000h tank=+0.00K rel=0.034 grd=0.021
+      O3_EOD_COAST     ( 48 opts): sum_dr=+0.0043 sum_dcmf=-0.0006 | pre=+0.000h tank=+0.00K rel=0.248 grd=0.000
+      P0_PASSIVE       (  -     ): sum_dr=+0.0005 sum_dcmf=+0.0000
+  [SMDP Snapshot X-Ray @ Iter 05] (201.9s):
+    building_train_2/fairbanks_2 | O1_PRECOND_DAY1  (510m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000
+    building_train_2/fairbanks_2 | O1_PRECOND_LRN   (510m) | pre=-0.052h tank=+0.00K rel=0.000 grd=0.000 | d_r=-0.0001 d_cmf=-0.0205
+    building_train_2/fairbanks_2 | O2_OCC_MORN      (270m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000
+    building_train_2/fairbanks_2 | O2_OCC_PEAK      (270m) | pre=+0.000h tank=+0.00K rel=0.001 grd=0.111 | d_r=-0.0014 d_cmf=+0.0000
+    building_train_2/fairbanks_2 | O3_EOD_COAST     ( 90m) | pre=+0.000h tank=+0.00K rel=0.072 grd=0.000 | d_r=-0.0000 d_cmf=+0.0000
+    building_train_2/denver_8    | O1_PRECOND_DAY1  (510m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000
+    building_train_2/denver_8    | O1_PRECOND_LRN   (510m) | pre=+0.005h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000
+    building_train_2/denver_8    | O2_OCC_MORN      (270m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000
+    building_train_2/denver_8    | O2_OCC_PEAK      (270m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.074 | d_r=-0.0008 d_cmf=+0.0001
+    building_train_2/denver_8    | O3_EOD_COAST     ( 90m) | pre=+0.000h tank=+0.00K rel=0.056 grd=0.000 | d_r=-0.0000 d_cmf=-0.0000
+[Iter 06/10] trn_d_r_vs_base=+0.0118 | buf=(o1_day1=20 o1_lrn=60 o2_morn=76 o2_peak=76 o3=76) | kl=(0.0000,0.0070,0.0310,0.0262,0.0272) | sig=(0.13,0.38) | 220.2s
+[Iter 07/10] trn_d_r_vs_base=+0.0016 | buf=(o1_day1=20 o1_lrn=60 o2_morn=77 o2_peak=77 o3=77) | kl=(0.0000,0.0456,0.0223,0.0154,0.0068) | sig=(0.12,0.35) | 252.0s
+[Iter 08/10] trn_d_r_vs_base=+0.0122 | buf=(o1_day1=20 o1_lrn=60 o2_morn=76 o2_peak=76 o3=76) | kl=(0.0000,0.0159,0.0212,0.0255,0.0219) | sig=(0.11,0.32) | 211.8s
+[Iter 09/10] trn_d_r_vs_base=+0.0015 | buf=(o1_day1=20 o1_lrn=60 o2_morn=75 o2_peak=75 o3=75) | kl=(0.0000,0.0039,0.0137,0.0300,0.0056) | sig=(0.10,0.28) | 214.0s
+[Iter 10/10] trn_d_r_vs_base=+0.0084 | buf=(o1_day1=20 o1_lrn=60 o2_morn=76 o2_peak=76 o3=76) | kl=(0.0000,0.0097,0.0196,0.0237,0.0103) | sig=(0.09,0.25) | 223.1s
+  >>> [Iter 10] VAL OOF (10 unseen scens): -9.6992 | gain_vs_nextgen_crown_v6=-0.0036 | d_cmf=-0.0282 | W/L=4/6 | worst=-0.0192 (577.7s)
+      building_train_2/atlanta_3  : d_r=+0.0015 | pre=+0.021h tank=+0.00K rel=0.081 grd=0.001
+      building_train_2/denver_8   : d_r=-0.0192 | pre=+0.008h tank=+0.00K rel=0.028 grd=0.044
+      building_train_2/fairbanks_2: d_r=-0.0092 | pre=-0.012h tank=+0.00K rel=0.029 grd=0.060
+      building_train_2/phoenix_6  : d_r=+0.0001 | pre=+0.000h tank=+0.00K rel=0.192 grd=0.013
+      building_train_2/singapore_1: d_r=-0.0005 | pre=+0.000h tank=+0.00K rel=0.163 grd=0.012
+      building_train_5/atlanta_6  : d_r=-0.0038 | pre=+0.000h tank=+0.00K rel=0.169 grd=0.013
+      building_train_5/denver_3   : d_r=-0.0050 | pre=+0.011h tank=+0.00K rel=0.049 grd=0.032
+      building_train_5/fairbanks_5: d_r=+0.0001 | pre=+0.000h tank=+0.00K rel=0.136 grd=0.005
+      building_train_5/phoenix_1  : d_r=+0.0002 | pre=+0.014h tank=+0.00K rel=0.020 grd=0.021
+      building_train_5/singapore_4: d_r=-0.0001 | pre=+0.000h tank=+0.00K rel=0.162 grd=0.014
+    [SMDP Telescoping Option Diagnostics across unseen scenarios]
+      O1_PRECOND_DAY1  ( 10 opts): sum_dr=+0.0000 sum_dcmf=+0.0000 | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000
+      O1_PRECOND_LRN   ( 40 opts): sum_dr=+0.0474 sum_dcmf=-0.0244 | pre=+0.007h tank=+0.00K rel=0.000 grd=0.000
+      O2_OCC_MORN      ( 48 opts): sum_dr=-0.0346 sum_dcmf=+0.0000 | pre=+0.000h tank=+0.00K rel=0.044 grd=0.012
+      O2_OCC_PEAK      ( 48 opts): sum_dr=-0.0492 sum_dcmf=-0.0032 | pre=+0.000h tank=+0.00K rel=0.027 grd=0.031
+      O3_EOD_COAST     ( 48 opts): sum_dr=+0.0006 sum_dcmf=-0.0006 | pre=+0.000h tank=+0.00K rel=0.241 grd=0.000
+      P0_PASSIVE       (  -     ): sum_dr=-0.0000 sum_dcmf=+0.0000
+  [SMDP Snapshot X-Ray @ Iter 10] (214.2s):
+    building_train_2/fairbanks_2 | O1_PRECOND_DAY1  (510m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000
+    building_train_2/fairbanks_2 | O1_PRECOND_LRN   (510m) | pre=-0.052h tank=+0.00K rel=0.000 grd=0.000 | d_r=-0.0001 d_cmf=-0.0205
+    building_train_2/fairbanks_2 | O2_OCC_MORN      (270m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000
+    building_train_2/fairbanks_2 | O2_OCC_PEAK      (270m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.141 | d_r=-0.0018 d_cmf=+0.0002
+    building_train_2/fairbanks_2 | O3_EOD_COAST     ( 90m) | pre=+0.000h tank=+0.00K rel=0.076 grd=0.000 | d_r=-0.0000 d_cmf=+0.0000
+    building_train_2/denver_8    | O1_PRECOND_DAY1  (510m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000
+    building_train_2/denver_8    | O1_PRECOND_LRN   (510m) | pre=+0.010h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000
+    building_train_2/denver_8    | O2_OCC_MORN      (270m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000
+    building_train_2/denver_8    | O2_OCC_PEAK      (270m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.104 | d_r=-0.0008 d_cmf=+0.0003
+    building_train_2/denver_8    | O3_EOD_COAST     ( 90m) | pre=+0.000h tank=+0.00K rel=0.059 grd=0.000 | d_r=-0.0000 d_cmf=-0.0001
+  [SMDP Snapshot X-Ray @ BEST_SAVED] (214.3s):
+    building_train_2/fairbanks_2 | O1_PRECOND_DAY1  (510m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000
+    building_train_2/fairbanks_2 | O1_PRECOND_LRN   (510m) | pre=-0.010h tank=+0.00K rel=0.000 grd=0.000 | d_r=-0.0071 d_cmf=-0.0202
+    building_train_2/fairbanks_2 | O2_OCC_MORN      (270m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000
+    building_train_2/fairbanks_2 | O2_OCC_PEAK      (270m) | pre=+0.000h tank=+0.00K rel=0.114 grd=0.000 | d_r=+0.0001 d_cmf=-0.0000
+    building_train_2/fairbanks_2 | O3_EOD_COAST     ( 90m) | pre=+0.000h tank=+0.00K rel=0.052 grd=0.000 | d_r=-0.0000 d_cmf=+0.0000
+    building_train_2/denver_8    | O1_PRECOND_DAY1  (510m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000
+    building_train_2/denver_8    | O1_PRECOND_LRN   (510m) | pre=+0.025h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000
+    building_train_2/denver_8    | O2_OCC_MORN      (270m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000
+    building_train_2/denver_8    | O2_OCC_PEAK      (270m) | pre=+0.000h tank=+0.00K rel=0.037 grd=0.000 | d_r=-0.0000 d_cmf=-0.0001
+    building_train_2/denver_8    | O3_EOD_COAST     ( 90m) | pre=+0.000h tank=+0.00K rel=0.039 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000
