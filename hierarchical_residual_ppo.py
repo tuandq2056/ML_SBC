@@ -630,17 +630,27 @@ def compute_smdp_option_mask(pol, obs_arr: np.ndarray, opt_type: str, include_gu
     pump_dp = _safe_float(getattr(pol, "_last_pump_dp", 0.0), 0.0)
     last_reheat = float(np.sum(pol.history[-1]["reheat"])) if getattr(pol, "history", None) else 0.0
     recent_heat = (pol.step_count - getattr(pol, "last_heating_step", -999)) <= 6
-    mask_a, _ = _compute_ahu_calm_shield(pol, obs_arr)
+    mask_a, calm_frac = _compute_ahu_calm_shield(pol, obs_arr)
     relax_ok = 1.0 if float(np.max(mask_a)) > 0.1 else 0.0
     rel_z = getattr(pol, "_occ_active_released", None)
     all_rel = rel_z is not None and len(rel_z) == int(pol.n_zones) and bool(np.all(rel_z))
     guard_ok = 0.0 if (getattr(pol, "_cur_step_empty_relaxed", False) or all_rel) else 1.0
 
     if opt_type in ("o2", "o2_morn", "o2_peak"):
-        # In smdp_options_v5 (include_guard=True), lock O2 tank_bias (= 0.0) to eliminate cross-channel tank noise
+        # In smdp_options_v5 (include_guard=True), lock O2 tank_bias (= 0.0) and only allow O2 relax
+        # when occupied zones have genuine comfort headroom (>= 0.22 K) so near-wall buildings stay untouched.
         tank_ok = 0.0 if include_guard else (1.0 if (pump_dp > 0.05 or last_reheat > 10.0 or recent_heat or oat_c < 8.0) else 0.0)
         if include_guard:
-            return np.array([tank_ok, relax_ok, guard_ok], dtype=np.float32)
+            zt_m = pol._zone_temperatures(obs_arr)
+            has_rel_m = rel_z is not None and len(rel_z) == zt_m.size and bool(np.any(rel_z))
+            zt_occ_m = zt_m[~rel_z] if (has_rel_m and bool(np.any(~rel_z))) else zt_m
+            min_occ_margin = (
+                float(min(np.min(zt_occ_m - float(pol.comfort_band[0])), np.min(float(pol.comfort_band[1]) - zt_occ_m)))
+                if zt_occ_m.size
+                else 0.0
+            )
+            o2_relax_ok = 1.0 if (relax_ok > 0.5 and calm_frac >= 0.55 and min_occ_margin >= 0.22) else 0.0
+            return np.array([tank_ok, o2_relax_ok, guard_ok], dtype=np.float32)
         return np.array([tank_ok, relax_ok], dtype=np.float32)
 
     tank_k, water_valid = pol._tank_observation(obs_arr)
@@ -1009,10 +1019,10 @@ class SMDPOptionRuntime:
         self.events: list[dict[str, Any]] = []
         # Test-Time Online Safe Calibration state (per-building, causal, Pure NumPy)
         self.opt_trust: dict[str, float] = {
-            "o1_lrn": 0.65,
-            "o2_morn": 0.50,
-            "o2_peak": 0.65,
-            "o3": 0.50,
+            "o1_lrn": 0.35,
+            "o2_morn": 0.30,
+            "o2_peak": 0.30,
+            "o3": 0.70,
         }
         self.opt_viols: dict[str, int] = {"o1_lrn": 0, "o2_morn": 0, "o2_peak": 0, "o3": 0}
         self.ahu_trust: np.ndarray | None = None
@@ -1214,8 +1224,9 @@ class SMDPOptionRuntime:
                 else:
                     self.cur_pa = np.array([0.0, float(act[0] * mask[0])], dtype=np.float32)
                     raw_rel = float(act[1] * mask[1]) * trust_k
-                    if self.actor.is_v5 and raw_rel > 0.85:
-                        raw_rel = 0.85
+                    rel_cap = 0.35 if str(opt_key).startswith("o2") else 0.85
+                    if self.actor.is_v5 and raw_rel > rel_cap:
+                        raw_rel = rel_cap
                     act_rec[1] = float(raw_rel)
                     self.cur_rel = raw_rel
                     self.cur_guard = float(act[2] * mask[2]) if (act.size >= 3 and mask.size >= 3) else 0.0
@@ -1351,8 +1362,132 @@ if NextGenCrownV4Policy is not None:
             super().reset()
             self._macro_step_idx = 0
             self._prev_oat_c = None
+            n_a = max(int(getattr(self, "num_ahus", 1)), 1)
+            self._ahu_lead_bias_h = np.zeros(n_a, dtype=float)
+            self._df_last_mode = False
             if self._smdp_runtime is not None:
                 self._smdp_runtime.reset()
+
+        def _is_adaptive_rl_active(self) -> bool:
+            if self._smdp_actor is None or self._smdp_runtime is None:
+                return False
+            if not bool(self.parameters.get("enable_per_ahu_deepfreeze", True)):
+                return False
+            return not (self._smdp_runtime.deterministic and self._smdp_actor.zero_init_identity)
+
+        def _apply_ctrly_morning_start(self, obs_arr, temperature, low, high, soon):
+            if (not self._is_adaptive_rl_active()) or float(getattr(self, "_cur_oat_c", 15.0)) >= -10.0:
+                return super()._apply_ctrly_morning_start(obs_arr, temperature, low, high, soon)
+
+            n_g = len(self.groups)
+            if self._ahu_lead_bias_h is None or self._ahu_lead_bias_h.size != max(n_g, 1):
+                self._ahu_lead_bias_h = np.zeros(max(n_g, 1), dtype=float)
+
+            hr = float(self.plan_hour)
+            if not np.isfinite(hr):
+                self._ctrly_any_started = False
+                return low
+            remaining = (self.start_hour - hr) % 24.0
+            window = float(self.parameters.get("y_window_hours", 4.5))
+            is_weekday = self._is_confirmed_weekday(obs_arr)
+            if (
+                remaining > window
+                or remaining <= 1e-6
+                or not (is_weekday or soon)
+                or (self.comfort_soon_index is not None and remaining <= 1.0 + 1e-3 and not soon)
+            ):
+                self._y_started = None
+                self._ctrly_any_started = False
+                return low
+
+            if self._y_started is None:
+                self._y_started = np.zeros(n_g, dtype=bool)
+                self._y_t0 = np.zeros(n_g, dtype=float)
+                self._y_h = np.ones(n_g, dtype=float)
+
+            out_g = self._group_outside_temps(obs_arr)
+            margin = float(self.parameters.get("comfort_margin", 0.08))
+            target_scalar = self.comfort_band[0] + margin
+            max_lead_h = float(self.parameters.get("y_max_lead_hours", 3.5))
+            cap = int(max_lead_h * 12.0) + 1
+            y_safety = float(self.parameters.get("y_safety", 0.92))
+            y_slack_base = float(self.parameters.get("y_slack_hours", 0.05)) + float(self.rl_precond_delta_h)
+            arr_lead = max(0.0, float(self.parameters.get("arrival_lead_hours", 0.5)))
+            use_hermite = bool(self.parameters.get("y_use_hermite", False))
+            use_fallback = bool(self.parameters.get("y_coldstart_fallback", True))
+            recovery = max(1.0, float(self.parameters.get("recovery_steps", 1.0)))
+
+            if self._c3_enabled:
+                w_arr = np.maximum(self._size_w_margin, 1.0) if self._cur_oat_c < 14.0 else self._size_w_margin
+            else:
+                w_arr = np.ones(self.n_zones, dtype=float)
+            full = self.comfort_band[0] + margin * w_arr
+            clamp = np.minimum(full, temperature + np.maximum((full - temperature) / recovery, 0.0))
+
+            result = low.copy()
+            for i, grp in enumerate(self.groups):
+                if not grp.size:
+                    continue
+                tg = self._gmean(temperature, i)
+                if not np.isfinite(tg):
+                    continue
+                tmin = float(np.nanmin(temperature[grp]))
+                deep_cold = np.isfinite(tmin) and (tmin - 273.15 < 8.0)
+                blend_i = 0.50 if deep_cold else 0.0
+                tg_trig = (1.0 - blend_i) * tg + blend_i * tmin if np.isfinite(tmin) else tg
+                y_slack_i = y_slack_base + (float(self._ahu_lead_bias_h[i]) if (deep_cold and i < self._ahu_lead_bias_h.size) else 0.0)
+
+                if not self._y_started[i]:
+                    if self._ctrly_ready(i):
+                        lead_h = self._ctrly_lead_steps(i, tg_trig, out_g[i], target_scalar, cap) / 12.0
+                        if (not soon) and lead_h <= 1.0:
+                            lead_h = 0.0
+                        eff_req = min(max_lead_h, max(0.0, y_safety * lead_h + y_slack_i))
+                        if (lead_h > 0.0 or y_slack_i > 0.2) and eff_req > 1.0 and remaining <= eff_req:
+                            self._y_started[i] = True
+                            self._y_t0[i] = tg_trig
+                            self._y_h[i] = max(remaining - arr_lead, 1.0 / 12.0)
+                    elif use_fallback and is_weekday:
+                        fb_lead_h = self._ctrly_coldstart_lead_hours(tg_trig, out_g[i], target_scalar)
+                        if fb_lead_h > 0.0 or y_slack_i > 0.2:
+                            eff_req = min(max_lead_h, max(0.0, y_safety * max(fb_lead_h, 0.9) + y_slack_i))
+                            if eff_req > 1.0 and remaining <= eff_req:
+                                self._y_started[i] = True
+                                self._y_t0[i] = tg_trig
+                                self._y_h[i] = max(remaining - arr_lead, 1.0 / 12.0)
+
+                r = low[grp].copy()
+                if self._y_started[i]:
+                    prog = float(np.clip(1.0 - (remaining - arr_lead) / max(self._y_h[i], 1.0 / 12.0), 0.0, 1.0))
+                    shaped = (3.0 * prog ** 2 - 2.0 * prog ** 3) if use_hermite else prog
+                    want = self._y_t0[i] + shaped * (full[grp] - self._y_t0[i])
+                    want = np.minimum(want, temperature[grp] + np.maximum((want - temperature[grp]) / recovery, 0.0))
+                    r = np.maximum(r, want)
+                    if arr_lead > 0.0:
+                        lead_zone = remaining <= arr_lead * self._size_w_lead[grp]
+                        r = np.where(lead_zone, np.maximum(r, clamp[grp]), r)
+
+                result[grp] = np.minimum(high[grp] - 0.05, r)
+
+            self._ctrly_any_started = bool(np.any(self._y_started))
+            return result
+
+        def _band(self, obs, temperature):
+            low, high, mode = super()._band(obs, temperature)
+            if self._is_adaptive_rl_active():
+                if mode and (not self._df_last_mode) and float(getattr(self, "_cur_oat_c", 15.0)) < -10.0:
+                    cb_lo = float(self.comfort_band[0])
+                    if self._ahu_lead_bias_h is None or self._ahu_lead_bias_h.size != max(len(self.groups), 1):
+                        self._ahu_lead_bias_h = np.zeros(max(len(self.groups), 1), dtype=float)
+                    for i, grp in enumerate(self.groups):
+                        if grp.size and i < self._ahu_lead_bias_h.size:
+                            deficit = max(0.0, cb_lo - float(np.nanmin(temperature[grp])))
+                            if deficit > 0.15:
+                                self._ahu_lead_bias_h[i] = min(1.0, self._ahu_lead_bias_h[i] + 0.15 * min(deficit, 4.0))
+                            else:
+                                self._ahu_lead_bias_h[i] = max(0.0, self._ahu_lead_bias_h[i] * 0.85)
+                self._df_last_mode = bool(mode)
+            return low, high, mode
 
         def get_action(self, obs):
             flat_obs = np.asarray(obs, dtype=float).reshape(-1)

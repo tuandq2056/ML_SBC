@@ -39,6 +39,7 @@ from hierarchical_residual_ppo import (
     SMDPOptionRuntime,
     _apply_policy_macro_action,
     _compute_ahu_calm_shield,
+    compute_smdp_option_mask,
     compute_telescoping_smdp_returns,
     extract_smdp_option_context,
     make_zero_init_entity_weights,
@@ -859,5 +860,22 @@ def test_crown_v6_smdp_v5_context_and_online_calibration_no_keyerror(env_and_met
     rt_exp = SMDPOptionRuntime(actor=None, base_key="crown_v6", deterministic=False)
     assert rt_det.online_adapt is True
     assert rt_exp.online_adapt is False
+
+    w_zero = make_zero_init_smdp_weights(seed=29, arch="smdp_options_v5")
+    pol_zero = CrownV6HierarchicalRLPolicy(meta, env.action_space, weights=w_zero)
+    assert pol_zero._is_adaptive_rl_active() is False
+    assert pol._is_adaptive_rl_active() is True
+
+    # Near-wall occupied temperatures (0.15 K from cb_hi, like phoenix_6 / singapore_1):
+    # O2 relax mask must stay 0.0 while O3 EOD coast stays eligible (1.0).
+    obs_near = obs_arr.copy()
+    pol.model_error = np.full(pol.n_zones, 0.02)
+    pol._occ_active_released[:] = False
+    for zi in range(pol.n_zones):
+        obs_near[pol.zone_obs[zi]] = float(pol.comfort_band[1]) - 0.15
+    m_o2 = compute_smdp_option_mask(pol, obs_near, "o2_morn", include_guard=True)
+    m_o3 = compute_smdp_option_mask(pol, obs_near, "o3", include_guard=True)
+    assert m_o2[1] == 0.0
+    assert m_o3[1] == 1.0
 
 
