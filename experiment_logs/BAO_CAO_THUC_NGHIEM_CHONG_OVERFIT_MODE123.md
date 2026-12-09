@@ -68,7 +68,40 @@ Nguồn dữ liệu gốc: [exp1_30day_summary.txt](exp1_30day_trust_cap/exp1_30
 
 ---
 
-## 4. Trạng Thái Mode 3 & Mode 2 (Đang Chạy Nền Chế Độ Nhẹ)
+## 4. Kết Quả Hoàn Chỉnh Mode 2 (`Stage1_CF` Đủ 3 Fold, Tắt PPO `n_iters=0`)
 
-- Pipeline [run_modes_3_and_2_fast.py](exp2_exp3_fast_suite/run_modes_3_and_2_fast.py) hiện đang chạy nền trên WSL (`4` worker ưu tiên thấp `nice -n 19` để không gây lag Windows), dùng lại cache `Fold 1` để chạy xong **Mode 3** trước rồi tự nối tiếp sang **Mode 2** (`Fold 0` & `Fold 2`, `n_iters = 0`).
-- Ngay khi Mode 3 & Mode 2 hoàn tất, nhóm sẽ cập nhật bảng tổng kết đủ 3 Fold + 30 kịch bản vật lý vào thư mục [exp2_exp3_fast_suite/](exp2_exp3_fast_suite/) để quyết định nộp **`010ac57 Stage1_CF`** trực tiếp hay ghép **3-Fold Ensemble**.
+Nguồn dữ liệu: [exp2_3fold_summary.txt](exp2_exp3_fast_suite/exp2_3fold_summary.txt), [fold_0/rl_val_details.csv](exp2_exp3_fast_suite/fold_0/rl_val_details.csv), [fold_2/rl_val_details.csv](exp2_exp3_fast_suite/fold_2/rl_val_details.csv).
+
+| Fold (Tòa nhà ẩn) | `Base Crown v6` | `Stage1_CF` | `gain` vs `Base` | `d_cmf` (Tiện nghi) | `W / L` | Kịch bản tệ nhất (`worst`) | Điểm sáng nổi bật |
+|---|---:|---:|---:|---:|---:|---|---|
+| **Fold 0 (`B1, B7`)** | `-16.0947` | **`-16.0689`** | **`+0.0258`** | **`+0.2305`** | `4 / 6` | `-0.0270` (`B7/fairbanks_7`) | `B1/fairbanks_1 +0.3203` |
+| **Fold 1 (`B2, B5`)** *(từ `010ac57`)* | `-9.6956` | **`-9.6949`** | **`+0.0007`** | **`+0.0010`** | **`7 / 2`** *(1 hòa)* | **`-0.0005`** (`B2/singapore_1`) | `B5/atlanta_6 +0.0032` |
+| **Fold 2 (`B4, B8`)** | `-10.2637` | `-10.2645` | `-0.0007` | **`+0.0088`** | **`6 / 3`** *(1 hòa)* | `-0.0111` (`B8/fairbanks_8`) | `B8/denver_6 +0.0064` |
+| **TRUNG BÌNH 30 KỊCH BẢN (3 Fold)** | `-12.0180` | **`-12.0094`** | **`+0.0086`** | **`+0.2403`** | **`17 / 11`** *(2 hòa)* | — | **3/3 Fold có `d_cmf > 0`** |
+
+**Nhận xét Mode 2:**
+- `Stage1_CF` giữ được **tiện nghi dương ở cả 3/3 Fold** (`+0.2403` tổng cộng) và thắng **`17/28` trận phân định** trên toàn bộ 6 tòa nhà.
+- Tuy nhiên từng Fold đơn lẻ vẫn có độ lệch theo tòa (ví dụ `Fold 2` thắng `6/3` kịch bản nhưng âm nhẹ trung bình `-0.0007` do `B8/fairbanks_8 = -0.0111`), cho thấy nếu chỉ nộp 1 Fold đơn lẻ vẫn dễ hên xui theo từng tòa nhà lạ.
+
+---
+
+## 5. Kết Quả Hoàn Chỉnh Mode 3 (Thuần Vật Lý `Crown v6`, `30` Kịch Bản = `6` Tòa, `0%` Overfit Neural)
+
+Nguồn dữ liệu: [exp3_physics_summary.txt](exp2_exp3_fast_suite/exp3_physics_summary.txt) và [exp3_physics_results.csv](exp2_exp3_fast_suite/exp3_physics_results.csv).
+`crown_v6_base` trung bình 30 kịch bản (`2,016` bước): **`-12.01802`**
+
+| Cấu hình thuần vật lý | `mean_dR` (30 scens) | `sum_dCmf` | `W / L` (30 scens) | `Fold 0` (`B1,B7`) | `Fold 1` (`B2,B5`) | `Fold 2` (`B4,B8`) | Đánh giá |
+|---|---:|---:|---:|---:|---:|---:|---|
+| **`crown_v6_modestep`** (`enable_v6_mode_step_drift=True`) | **`+0.00977`** | **`+0.06470`** | **`18 / 12`** | **`+0.02511`** (`4/6`) | **`+0.00132`** (**`7/3`**) | **`+0.00288`** (**`7/3`**) | **THẮNG ĐỀU CẢ 3/3 FOLD (`0` RL)** |
+| `crown_v6_mp2` (`enable_v6_multi_pressure=True`) | `+0.00970` | `+0.25853` | `7 / 23` | `+0.03726` (`2/8`) | `-0.00578` (`2/8`) | `-0.00239` (`3/7`) | Lệch nặng `Fold 0`, thua `Fold 1 & 2` |
+| `crown_v6_full_both` (`crown_v6_full`, bật cả 2) | `+0.00755` | `+0.08412` | `11 / 19` | `+0.02109` (`3/7`) | `-0.00363` (`4/6`) | `+0.00520` (`4/6`) | Bị `mp2` kéo âm ở `Fold 1` |
+
+---
+
+## 6. Kết Luận Chốt & Đề Xuất Bước Tiếp Theo
+
+1. **Phát hiện số 1 (Ít rủi ro nhất — `0%` overfit neural):** Công tắc thuần vật lý **`enable_v6_mode_step_drift=True`** (`crown_v6_modestep`) thắng **`+0.00977`** trên 30 kịch bản (`18W/12L`, `sum_dCmf = +0.06470`) và **thắng dương ở cả 3/3 Fold rời nhau** (`Fold 0: +0.02511`, `Fold 1: +0.00132`, `Fold 2: +0.00288`).
+2. **Phát hiện số 2 (Nhánh RL sạch):** Đóng băng 10-iter PPO, giữ **`Stage1_CF`** cho tiện nghi dương trên cả 3/3 Fold (`+0.0086` trung bình 30 kịch bản) và chạy tốt suốt 30 ngày (`+0.00359`, `7W/3L` trên `Fold 1`).
+3. **Hướng đề xuất mạnh nhất để bàn với Đình Tuấn:**
+   - **Phương án A (An toàn cực đại):** Đóng gói và nộp thử **`crown_v6_modestep`** (`Crown v6` + `enable_v6_mode_step_drift=True`, `0` RL) — vừa thắng đều cả 3/3 Fold vừa miễn nhiễm hoàn toàn với overfit neural!
+   - **Phương án B (3-Fold Ensemble):** Ghép **3-Fold Ensemble `Stage1_CF`** (`fold_0 + fold_1 + fold_2` vừa train xong) đặt lên trên `Crown v6` hoặc `crown_v6_modestep`, rồi test nhanh trên 30 ngày trước khi nộp Kaggle.

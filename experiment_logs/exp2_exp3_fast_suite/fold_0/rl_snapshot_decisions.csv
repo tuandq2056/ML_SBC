@@ -1,0 +1,10 @@
+scenario,position,hour,horizon_m,precond_h,tank_bias_K,ahu_relax,guard_u,base_opt_r,rl_opt_r,delta_r,delta_cmf,tag
+building_train_1/fairbanks_1,O1_PRECOND_DAY1,1.92,510,0.0,0.0,0.0,0.0,-1.04796,-1.04796,0.0,0.0,Stage1_CF
+building_train_1/fairbanks_1,O1_PRECOND_LRN,1.92,510,0.0118,0.0,0.0,0.0,-7.00384,-7.00629,-0.00245,-0.00076,Stage1_CF
+building_train_1/fairbanks_1,O2_OCC_MORN,7.5,270,0.0,0.0,0.0,0.0,-4.5179,-4.5179,0.0,0.0,Stage1_CF
+building_train_1/fairbanks_1,O2_OCC_PEAK,12.0,270,0.0,0.0,0.208,0.0,-3.33705,-3.3371,-4e-05,3e-05,Stage1_CF
+building_train_1/denver_7,O1_PRECOND_DAY1,1.92,510,0.0,0.0,0.0,0.0,-0.03209,-0.03209,0.0,0.0,Stage1_CF
+building_train_1/denver_7,O1_PRECOND_LRN,1.92,510,0.0252,0.0,0.0,0.0,-0.33241,-0.33241,0.0,0.0,Stage1_CF
+building_train_1/denver_7,O2_OCC_MORN,7.5,270,0.0,0.0,0.0,0.0,-0.02095,-0.02095,0.0,0.0,Stage1_CF
+building_train_1/denver_7,O2_OCC_PEAK,12.0,270,0.0,0.0,0.0,0.0,-0.02942,-0.02942,0.0,0.0,Stage1_CF
+building_train_1/denver_7,O3_EOD_COAST,18.33,90,0.0,0.0,0.0227,0.0,-0.00519,-0.00521,-2e-05,-4e-05,Stage1_CF

@@ -1,0 +1,7 @@
+MODE 2: STAGE1_CF ACROSS ALL 3 BUILDING-DISJOINT FOLDS (n_iters=0, Base=crown_v6, arch=smdp_options_v5)
+====================================================================================================
+Fold 1 (B2, B5) [from 010ac57]: base=-9.6956 | stage1_cf=-9.6949 | gain=+0.0007 | d_cmf=+0.0010 | W/L=7/2 | worst=-0.0005
+Fold 0 (building_train_1,building_train_7) [in 0.0s]: base=-16.0947 | stage1_cf=-16.0689 | gain=+0.0258 | W/L=4/6 | worst=-0.0270
+Fold 2 (building_train_4,building_train_8) [in 1982.1s]: base=-10.2637 | stage1_cf=-10.2645 | gain=-0.0007 | W/L=6/3 | worst=-0.0111
+
+ALL PHASES COMPLETE | total_elapsed=1982.6s

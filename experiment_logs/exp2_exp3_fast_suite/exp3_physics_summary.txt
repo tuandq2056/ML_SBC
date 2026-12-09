@@ -1,0 +1,15 @@
+MODE 3: CROWN V6 PHYSICS ABLATION (30 scenarios = 6 buildings x 5 climates, 2016 steps) | elapsed=1334.2s
+====================================================================================================
+crown_v6_base      : 30-scen mean_R = -12.01802
+crown_v6_mp2       | mean_dR=+0.00970 | sum_dCmf=+0.25853 | W/L=7/23 | worst=-0.02486 (building_train_7/fairbanks_7)
+   Fold 0 (building_train_1,building_train_7): mean_dR=+0.03726 | sum_dCmf=+0.25043 | W/L=2/8
+   Fold 1 (building_train_2,building_train_5): mean_dR=-0.00578 | sum_dCmf=-0.01524 | W/L=2/8
+   Fold 2 (building_train_4,building_train_8): mean_dR=-0.00239 | sum_dCmf=+0.02334 | W/L=3/7
+crown_v6_modestep  | mean_dR=+0.00977 | sum_dCmf=+0.06470 | W/L=18/12 | worst=-0.01268 (building_train_4/fairbanks_4)
+   Fold 0 (building_train_1,building_train_7): mean_dR=+0.02511 | sum_dCmf=-0.01010 | W/L=4/6
+   Fold 1 (building_train_2,building_train_5): mean_dR=+0.00132 | sum_dCmf=+0.04831 | W/L=7/3
+   Fold 2 (building_train_4,building_train_8): mean_dR=+0.00288 | sum_dCmf=+0.02650 | W/L=7/3
+crown_v6_full_both | mean_dR=+0.00755 | sum_dCmf=+0.08412 | W/L=11/19 | worst=-0.01621 (building_train_7/phoenix_3)
+   Fold 0 (building_train_1,building_train_7): mean_dR=+0.02109 | sum_dCmf=+0.02483 | W/L=3/7
+   Fold 1 (building_train_2,building_train_5): mean_dR=-0.00363 | sum_dCmf=+0.03173 | W/L=4/6
+   Fold 2 (building_train_4,building_train_8): mean_dR=+0.00520 | sum_dCmf=+0.02756 | W/L=4/6

@@ -1,0 +1,11 @@
+tag,scenario,base_r,rl_r,delta_r,mean_precond_h,mean_tank_K,mean_relax_u,mean_guard_u
+Stage1_CF,building_train_1/atlanta_2,-1.34029,-1.34044,-0.00015,0.049,0.0,0.0805,0.0
+Stage1_CF,building_train_1/denver_7,-2.53992,-2.54273,-0.00282,0.0112,0.0,0.0292,0.0
+Stage1_CF,building_train_1/fairbanks_1,-77.41149,-77.09121,0.32029,0.0055,0.0,0.0319,0.0
+Stage1_CF,building_train_1/phoenix_5,-24.35156,-24.37595,-0.02439,0.0,0.0,0.1279,0.0
+Stage1_CF,building_train_1/singapore_8,-13.50956,-13.50494,0.00463,0.0,0.0,0.1257,0.0
+Stage1_CF,building_train_7/atlanta_8,-9.57196,-9.58529,-0.01333,0.0094,0.0,0.0097,0.0
+Stage1_CF,building_train_7/denver_5,-4.15205,-4.15212,-6e-05,0.0,0.0,0.0458,0.0
+Stage1_CF,building_train_7/fairbanks_7,-9.87774,-9.90472,-0.02698,0.0106,0.0,0.019,0.0
+Stage1_CF,building_train_7/phoenix_3,-8.6722,-8.67163,0.00057,0.0,0.0,0.0643,0.0
+Stage1_CF,building_train_7/singapore_6,-9.52041,-9.52012,0.00029,0.0,0.0,0.0986,0.0
