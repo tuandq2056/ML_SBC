@@ -636,20 +636,24 @@ def compute_smdp_option_mask(pol, obs_arr: np.ndarray, opt_type: str, include_gu
     all_rel = rel_z is not None and len(rel_z) == int(pol.n_zones) and bool(np.all(rel_z))
     guard_ok = 0.0 if (getattr(pol, "_cur_step_empty_relaxed", False) or all_rel) else 1.0
 
+    if include_guard and opt_type in ("o2", "o2_morn", "o2_peak", "o3"):
+        zt_m = pol._zone_temperatures(obs_arr)
+        has_rel_m = rel_z is not None and len(rel_z) == zt_m.size and bool(np.any(rel_z))
+        zt_occ_m = zt_m[~rel_z] if (has_rel_m and bool(np.any(~rel_z))) else zt_m
+        min_occ_margin = (
+            float(min(np.min(zt_occ_m - float(pol.comfort_band[0])), np.min(float(pol.comfort_band[1]) - zt_occ_m)))
+            if zt_occ_m.size
+            else 0.0
+        )
+    else:
+        min_occ_margin = 0.0
+
     if opt_type in ("o2", "o2_morn", "o2_peak"):
         # In smdp_options_v5 (include_guard=True), lock O2 tank_bias (= 0.0) and only allow O2 relax
-        # when occupied zones have genuine comfort headroom (>= 0.22 K) so near-wall buildings stay untouched.
+        # when occupied zones have genuine comfort headroom (>= 0.24 K) so near-wall buildings stay untouched.
         tank_ok = 0.0 if include_guard else (1.0 if (pump_dp > 0.05 or last_reheat > 10.0 or recent_heat or oat_c < 8.0) else 0.0)
         if include_guard:
-            zt_m = pol._zone_temperatures(obs_arr)
-            has_rel_m = rel_z is not None and len(rel_z) == zt_m.size and bool(np.any(rel_z))
-            zt_occ_m = zt_m[~rel_z] if (has_rel_m and bool(np.any(~rel_z))) else zt_m
-            min_occ_margin = (
-                float(min(np.min(zt_occ_m - float(pol.comfort_band[0])), np.min(float(pol.comfort_band[1]) - zt_occ_m)))
-                if zt_occ_m.size
-                else 0.0
-            )
-            o2_relax_ok = 1.0 if (relax_ok > 0.5 and calm_frac >= 0.55 and min_occ_margin >= 0.22) else 0.0
+            o2_relax_ok = 1.0 if (relax_ok > 0.5 and calm_frac >= 0.55 and min_occ_margin >= 0.24) else 0.0
             return np.array([tank_ok, o2_relax_ok, guard_ok], dtype=np.float32)
         return np.array([tank_ok, relax_ok], dtype=np.float32)
 
@@ -659,8 +663,9 @@ def compute_smdp_option_mask(pol, obs_arr: np.ndarray, opt_type: str, include_gu
         1.0 if ((is_tank is not False) and ((is_tank is True and water_valid and tank_k > 314.0) or pump_dp > 0.05 or recent_heat)) else 0.0
     )
     if include_guard:
-        # Focus O3 purely on relax_ok: Oracle shows o3_tank hurts/cancels relax gains across climates.
-        return np.array([0.0, relax_ok, 0.0], dtype=np.float32)
+        # Focus O3 purely on gentle EOD coast when comfort margin >= 0.18 K (never poke near-wall phoenix_6).
+        o3_relax_ok = 1.0 if (relax_ok > 0.5 and calm_frac >= 0.35 and min_occ_margin >= 0.18) else 0.0
+        return np.array([0.0, o3_relax_ok, 0.0], dtype=np.float32)
     return np.array([eod_tank_ok, relax_ok], dtype=np.float32)
 
 
@@ -1022,7 +1027,7 @@ class SMDPOptionRuntime:
             "o1_lrn": 0.35,
             "o2_morn": 0.30,
             "o2_peak": 0.30,
-            "o3": 0.70,
+            "o3": 0.45,
         }
         self.opt_viols: dict[str, int] = {"o1_lrn": 0, "o2_morn": 0, "o2_peak": 0, "o3": 0}
         self.ahu_trust: np.ndarray | None = None
@@ -1209,9 +1214,9 @@ class SMDPOptionRuntime:
                         zt_chk = pol._zone_temperatures(obs_arr)
                         cold_gap_max = float(np.max(np.maximum(float(pol.comfort_band[0]) - zt_chk, 0.0))) if zt_chk.size else 0.0
                         oat_now = float(self.prev_ctx_oat)
-                        if (oat_now < -5.0 or cold_gap_max >= 1.5) and raw_a0 < -0.15:
-                            # Deep freeze (e.g. Fairbanks): cap delay at -0.0525h (sweet spot) and block -0.18h cliff
-                            raw_a0 = -0.15
+                        if (oat_now < 0.0 or cold_gap_max >= 1.5) and raw_a0 < 0.0:
+                            # Never delay freezing mornings (Per-AHU DeepFreeze handles early start cleanly)
+                            raw_a0 = 0.0
                         elif oat_now >= 8.0 and cold_gap_max < 0.8 and raw_a0 > 0.0:
                             raw_a0 = 0.0
                     act_rec[0] = float(raw_a0)
@@ -1224,7 +1229,7 @@ class SMDPOptionRuntime:
                 else:
                     self.cur_pa = np.array([0.0, float(act[0] * mask[0])], dtype=np.float32)
                     raw_rel = float(act[1] * mask[1]) * trust_k
-                    rel_cap = 0.35 if str(opt_key).startswith("o2") else 0.85
+                    rel_cap = 0.35
                     if self.actor.is_v5 and raw_rel > rel_cap:
                         raw_rel = rel_cap
                     act_rec[1] = float(raw_rel)
@@ -1491,7 +1496,7 @@ if NextGenCrownV4Policy is not None:
 
         def get_action(self, obs):
             flat_obs = np.asarray(obs, dtype=float).reshape(-1)
-            if self._smdp_runtime is not None:
+            if self._smdp_runtime is not None and not getattr(self, "_external_smdp_driver", False):
                 self._smdp_runtime.step_before_action(self, flat_obs, st=self._macro_step_idx)
             elif self._actor is not None and (self._macro_step_idx % self._macro_steps == 0):
                 st, self._prev_oat_c = extract_entity_macro_state(
@@ -1537,6 +1542,27 @@ if CrownV4HierarchicalRLPolicy is not None and NextGenCrownV6Policy is not None:
 else:  # pragma: no cover
     CrownV6HierarchicalRLPolicy = None
     NextGenCrownV6PPOCandidate = None
+
+
+_RL_POLICY_CLS_MAP: dict[str, Any] = {}
+if CrownV4HierarchicalRLPolicy is not None:
+    _RL_POLICY_CLS_MAP["crown_v4"] = CrownV4HierarchicalRLPolicy
+if CrownV5HierarchicalRLPolicy is not None:
+    _RL_POLICY_CLS_MAP["crown_v5"] = CrownV5HierarchicalRLPolicy
+if CrownV6HierarchicalRLPolicy is not None:
+    _RL_POLICY_CLS_MAP["crown_v6"] = CrownV6HierarchicalRLPolicy
+
+
+def _build_policy_for_worker(base_key: str, bldg_meta, aspec, runtime=None):
+    """Instantiate unified RL policy wrapper in workers when SMDP runtime is active so Train/Val match Submit 1:1."""
+    if runtime is not None and str(base_key) in _RL_POLICY_CLS_MAP:
+        pol = _RL_POLICY_CLS_MAP[str(base_key)](bldg_meta, aspec, weights=None)
+        pol._smdp_actor = runtime.actor
+        pol._smdp_runtime = runtime
+        pol._external_smdp_driver = True
+        return pol
+    base_cls = BASE_POLICY_MAP.get(str(base_key), NextGenCrownV4Policy or NextGenApexV3CleanBasePolicy)
+    return base_cls(bldg_meta, aspec)
 
 
 def _apply_policy_macro_action(pol, pa: np.ndarray, aa: np.ndarray, base_key: str, aa_guard: np.ndarray | None = None):
@@ -1941,8 +1967,6 @@ def _smdp_rollout_worker(args):
     bldg_meta = create_building_meta_data(env, sc_path)
     aspec = env.action_spec()
 
-    base_cls = BASE_POLICY_MAP.get(str(base_key), NextGenCrownV4Policy or NextGenApexV3CleanBasePolicy)
-    pol = base_cls(bldg_meta, aspec)
     actor = SMDPOptionNumpyActor(weights_np) if weights_np is not None else None
     runtime = (
         SMDPOptionRuntime(
@@ -1956,6 +1980,7 @@ def _smdp_rollout_worker(args):
         if actor is not None
         else None
     )
+    pol = _build_policy_for_worker(str(base_key), bldg_meta, aspec, runtime=runtime)
 
     n_steps = int(n_steps)
     step_r = np.zeros(n_steps, dtype=np.float64)
@@ -2016,8 +2041,6 @@ def _smdp_cf_oracle_worker(args):
     bldg_meta = create_building_meta_data(env, sc_path)
     aspec = env.action_spec()
 
-    base_cls = BASE_POLICY_MAP.get(str(base_key), NextGenCrownV4Policy or NextGenApexV3CleanBasePolicy)
-    pol = base_cls(bldg_meta, aspec)
     w_zero_act = make_zero_init_smdp_weights(seed=0, arch=str(arch))
     w_zero_act["zero_init_identity"] = False
     runtime = SMDPOptionRuntime(
@@ -2026,6 +2049,7 @@ def _smdp_cf_oracle_worker(args):
         deterministic=True,
         record_events=True,
     )
+    pol = _build_policy_for_worker(str(base_key), bldg_meta, aspec, runtime=runtime)
 
     n_steps = int(rollout_steps)
     step_r = np.zeros(n_steps, dtype=np.float64)
@@ -2035,7 +2059,7 @@ def _smdp_cf_oracle_worker(args):
     def _sim_branch(h_arm: int, init_pa: np.ndarray, init_rel: float, obs_start: np.ndarray, st0: int) -> tuple[float, float]:
         env_b = _clone_env_fast(env)
         pol_b = copy.deepcopy(pol)
-        rt_b = copy.deepcopy(runtime)
+        rt_b = pol_b._smdp_runtime if getattr(pol_b, "_smdp_runtime", None) is not None else copy.deepcopy(runtime)
         obs_b = obs_start.copy()
         rt_b.cur_pa = init_pa.astype(np.float32, copy=True)
         rt_b.cur_rel = float(init_rel)
@@ -3314,7 +3338,7 @@ def train_smdp_options(
     ref_model = None
     if cf_warmstart and is_v5 and int(n_steps) >= 300 and int(train_steps) >= 300 and len(train_scens) > 0:
         cf_steps = min(int(train_steps), 1045)
-        cf_cache_fname = f"cf_oracle_crn2_{base_key}_f{fold_id}_t{cf_steps}.pkl.gz"
+        cf_cache_fname = f"cf_oracle_crn3_{base_key}_f{fold_id}_t{cf_steps}.pkl.gz"
         cf_records: list[dict[str, Any]] | None = None
         for root_c in cand_roots:
             cp_cf = root_c / cf_cache_fname

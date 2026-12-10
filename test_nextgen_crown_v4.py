@@ -867,15 +867,26 @@ def test_crown_v6_smdp_v5_context_and_online_calibration_no_keyerror(env_and_met
     assert pol._is_adaptive_rl_active() is True
 
     # Near-wall occupied temperatures (0.15 K from cb_hi, like phoenix_6 / singapore_1):
-    # O2 relax mask must stay 0.0 while O3 EOD coast stays eligible (1.0).
+    # Both O2 and O3 relax masks must stay 0.0 so near-wall discrete decisions are never poked.
     obs_near = obs_arr.copy()
     pol.model_error = np.full(pol.n_zones, 0.02)
     pol._occ_active_released[:] = False
     for zi in range(pol.n_zones):
         obs_near[pol.zone_obs[zi]] = float(pol.comfort_band[1]) - 0.15
-    m_o2 = compute_smdp_option_mask(pol, obs_near, "o2_morn", include_guard=True)
-    m_o3 = compute_smdp_option_mask(pol, obs_near, "o3", include_guard=True)
-    assert m_o2[1] == 0.0
-    assert m_o3[1] == 1.0
+    assert compute_smdp_option_mask(pol, obs_near, "o2_morn", include_guard=True)[1] == 0.0
+    assert compute_smdp_option_mask(pol, obs_near, "o3", include_guard=True)[1] == 0.0
+
+    # With comfortable 0.30 K headroom, both O2 and O3 relax masks become eligible (1.0).
+    obs_roomy = obs_arr.copy()
+    for zi in range(pol.n_zones):
+        obs_roomy[pol.zone_obs[zi]] = float(pol.comfort_band[1]) - 0.30
+    assert compute_smdp_option_mask(pol, obs_roomy, "o2_morn", include_guard=True)[1] == 1.0
+    assert compute_smdp_option_mask(pol, obs_roomy, "o3", include_guard=True)[1] == 1.0
+
+    from hierarchical_residual_ppo import _build_policy_for_worker
+    pol_w = _build_policy_for_worker("crown_v6", meta, env.action_space, runtime=rt_det)
+    assert isinstance(pol_w, CrownV6HierarchicalRLPolicy)
+    assert pol_w._external_smdp_driver is True
+    assert pol_w._smdp_runtime is rt_det
 
 
