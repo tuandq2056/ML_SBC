@@ -1,0 +1,510 @@
+{
+  "oracle_6_5d": [
+    {
+      "scenario": "building_train_1/fairbanks_1",
+      "base_r_5d": -56.97205676143494,
+      "oracle_r_5d": -56.239990437628876,
+      "oracle_gain_5d": 0.7320663238060661,
+      "oracle_dcmf_5d": 0.19373257688138779,
+      "occ_precision_7d": 0.9715302491103203,
+      "occ_recall_7d": 0.03513061382061511
+    },
+    {
+      "scenario": "building_train_2/fairbanks_2",
+      "base_r_5d": -25.519024450280995,
+      "oracle_r_5d": -24.919825169785327,
+      "oracle_gain_5d": 0.5991992804956681,
+      "oracle_dcmf_5d": -0.06334159037163545,
+      "occ_precision_7d": 0.0,
+      "occ_recall_7d": 0.0
+    },
+    {
+      "scenario": "building_train_7/fairbanks_7",
+      "base_r_5d": -8.030784860166023,
+      "oracle_r_5d": -7.1710682912380435,
+      "oracle_gain_5d": 0.8597165689279791,
+      "oracle_dcmf_5d": 0.44231300328527823,
+      "occ_precision_7d": 0.9724334600760456,
+      "occ_recall_7d": 0.12474088525789538
+    },
+    {
+      "scenario": "building_train_5/denver_3",
+      "base_r_5d": -4.790722812067543,
+      "oracle_r_5d": -4.487545484917064,
+      "oracle_gain_5d": 0.30317732715047896,
+      "oracle_dcmf_5d": -0.00511416443600865,
+      "occ_precision_7d": 1.0,
+      "occ_recall_7d": 0.1187218223522898
+    },
+    {
+      "scenario": "building_train_8/fairbanks_8",
+      "base_r_5d": -22.17015315669414,
+      "oracle_r_5d": -21.58603798186232,
+      "oracle_gain_5d": 0.5841151748318225,
+      "oracle_dcmf_5d": -0.026724693649953224,
+      "occ_precision_7d": 1.0,
+      "occ_recall_7d": 0.03812428516965307
+    },
+    {
+      "scenario": "building_train_4/denver_2",
+      "base_r_5d": -5.527473808848299,
+      "oracle_r_5d": -5.339526758798456,
+      "oracle_gain_5d": 0.1879470500498428,
+      "oracle_dcmf_5d": -0.01131210264247784,
+      "occ_precision_7d": 1.0,
+      "occ_recall_7d": 0.28287258203461507
+    }
+  ],
+  "coldstart_3_7d": [
+    {
+      "scenario": "building_train_1/fairbanks_1",
+      "lead0_dR_7d": 0.0,
+      "lead0_dCmf_7d": 0.0
+    },
+    {
+      "scenario": "building_train_2/fairbanks_2",
+      "lead0_dR_7d": 0.2401005945612269,
+      "lead0_dCmf_7d": -0.04874396064556663
+    },
+    {
+      "scenario": "building_train_7/fairbanks_7",
+      "lead0_dR_7d": 0.0,
+      "lead0_dCmf_7d": 0.0
+    }
+  ],
+  "ashp_probe_48h": {
+    "first_3k_gap_step": 0,
+    "v6_ashp_detected_step": 1
+  },
+  "causal_lag_and_occ_12_7d": [
+    {
+      "scenario": "building_train_1/fairbanks_1",
+      "fold": 0,
+      "base_r_7d": -77.41149370585481,
+      "base_cmf_7d": -0.6038662533156582,
+      "occ_precision": 0.9715302491103203,
+      "occ_recall": 0.03513061382061511,
+      "occ_tp": 273,
+      "occ_fp": 8,
+      "occ_fn": 7498,
+      "occ_stats": {
+        "departures_seen": 266,
+        "departures_credited": 84,
+        "released_zone_steps": 281
+      },
+      "mae_curr_action": 0.010574109102431152,
+      "mae_lag_action": 0.012177409249357625
+    },
+    {
+      "scenario": "building_train_1/phoenix_5",
+      "fold": 0,
+      "base_r_7d": -24.35156097728759,
+      "base_cmf_7d": -0.11152555835906242,
+      "occ_precision": 1.0,
+      "occ_recall": 0.08909444985394352,
+      "occ_tp": 549,
+      "occ_fp": 0,
+      "occ_fn": 5613,
+      "occ_stats": {
+        "departures_seen": 330,
+        "departures_credited": 117,
+        "released_zone_steps": 549
+      },
+      "mae_curr_action": 0.004600541327863174,
+      "mae_lag_action": 0.0054098935379447155
+    },
+    {
+      "scenario": "building_train_7/fairbanks_7",
+      "fold": 0,
+      "base_r_7d": -9.877736484544585,
+      "base_cmf_7d": -0.946418327818435,
+      "occ_precision": 0.9724334600760456,
+      "occ_recall": 0.12474088525789538,
+      "occ_tp": 1023,
+      "occ_fp": 29,
+      "occ_fn": 7178,
+      "occ_stats": {
+        "departures_seen": 144,
+        "departures_credited": 22,
+        "released_zone_steps": 1052
+      },
+      "mae_curr_action": 0.004537440287283674,
+      "mae_lag_action": 0.00483527573109238
+    },
+    {
+      "scenario": "building_train_7/phoenix_3",
+      "fold": 0,
+      "base_r_7d": -8.67219950252911,
+      "base_cmf_7d": -0.2052894882954206,
+      "occ_precision": 1.0,
+      "occ_recall": 0.10742592366784538,
+      "occ_tp": 881,
+      "occ_fp": 0,
+      "occ_fn": 7320,
+      "occ_stats": {
+        "departures_seen": 144,
+        "departures_credited": 19,
+        "released_zone_steps": 881
+      },
+      "mae_curr_action": 0.00267781402913441,
+      "mae_lag_action": 0.0026877488981787187
+    },
+    {
+      "scenario": "building_train_2/fairbanks_2",
+      "fold": 1,
+      "base_r_7d": -27.695956935673166,
+      "base_cmf_7d": -1.2235758372371208,
+      "occ_precision": 0.0,
+      "occ_recall": 0.0,
+      "occ_tp": 0,
+      "occ_fp": 0,
+      "occ_fn": 13184,
+      "occ_stats": {
+        "departures_seen": 670,
+        "departures_credited": 0,
+        "released_zone_steps": 0
+      },
+      "mae_curr_action": 0.004507646803728648,
+      "mae_lag_action": 0.004353572034985072
+    },
+    {
+      "scenario": "building_train_2/singapore_1",
+      "fold": 1,
+      "base_r_7d": -8.63058313759393,
+      "base_cmf_7d": -0.21601720852117978,
+      "occ_precision": 1.0,
+      "occ_recall": 0.029505461165048544,
+      "occ_tp": 389,
+      "occ_fp": 0,
+      "occ_fn": 12795,
+      "occ_stats": {
+        "departures_seen": 670,
+        "departures_credited": 59,
+        "released_zone_steps": 389
+      },
+      "mae_curr_action": 0.0024387293364793827,
+      "mae_lag_action": 0.002825012757389218
+    },
+    {
+      "scenario": "building_train_5/denver_3",
+      "fold": 1,
+      "base_r_7d": -6.774680847542186,
+      "base_cmf_7d": -0.47721256279962176,
+      "occ_precision": 1.0,
+      "occ_recall": 0.1187218223522898,
+      "occ_tp": 1501,
+      "occ_fp": 0,
+      "occ_fn": 11142,
+      "occ_stats": {
+        "departures_seen": 626,
+        "departures_credited": 223,
+        "released_zone_steps": 1501
+      },
+      "mae_curr_action": 0.003296537599590077,
+      "mae_lag_action": 0.00340269239582297
+    },
+    {
+      "scenario": "building_train_5/singapore_4",
+      "fold": 1,
+      "base_r_7d": -10.180492475861683,
+      "base_cmf_7d": -0.20956842104570228,
+      "occ_precision": 1.0,
+      "occ_recall": 0.07434944237918216,
+      "occ_tp": 940,
+      "occ_fp": 0,
+      "occ_fn": 11703,
+      "occ_stats": {
+        "departures_seen": 626,
+        "departures_credited": 184,
+        "released_zone_steps": 940
+      },
+      "mae_curr_action": 0.0025568788347388165,
+      "mae_lag_action": 0.0031181680351058745
+    },
+    {
+      "scenario": "building_train_4/denver_2",
+      "fold": 2,
+      "base_r_7d": -6.099817625188734,
+      "base_cmf_7d": -0.4571916160687124,
+      "occ_precision": 1.0,
+      "occ_recall": 0.28287258203461507,
+      "occ_tp": 3612,
+      "occ_fp": 0,
+      "occ_fn": 9157,
+      "occ_stats": {
+        "departures_seen": 214,
+        "departures_credited": 76,
+        "released_zone_steps": 3612
+      },
+      "mae_curr_action": 0.003391557553560672,
+      "mae_lag_action": 0.003679473421905605
+    },
+    {
+      "scenario": "building_train_4/singapore_3",
+      "fold": 2,
+      "base_r_7d": -12.97929299302632,
+      "base_cmf_7d": -0.2402388679461751,
+      "occ_precision": 1.0,
+      "occ_recall": 0.2148954499177696,
+      "occ_tp": 2744,
+      "occ_fp": 0,
+      "occ_fn": 10025,
+      "occ_stats": {
+        "departures_seen": 214,
+        "departures_credited": 61,
+        "released_zone_steps": 2744
+      },
+      "mae_curr_action": 0.002764968584477488,
+      "mae_lag_action": 0.0031602759109043976
+    },
+    {
+      "scenario": "building_train_8/fairbanks_8",
+      "fold": 2,
+      "base_r_7d": -28.17639443022199,
+      "base_cmf_7d": -0.7067273413241537,
+      "occ_precision": 1.0,
+      "occ_recall": 0.03812428516965307,
+      "occ_tp": 200,
+      "occ_fp": 0,
+      "occ_fn": 5046,
+      "occ_stats": {
+        "departures_seen": 247,
+        "departures_credited": 63,
+        "released_zone_steps": 200
+      },
+      "mae_curr_action": 0.007584086559641897,
+      "mae_lag_action": 0.00925015942798338
+    },
+    {
+      "scenario": "building_train_8/atlanta_1",
+      "fold": 2,
+      "base_r_7d": -3.879826109565329,
+      "base_cmf_7d": -0.2724059549832418,
+      "occ_precision": 1.0,
+      "occ_recall": 0.2788791460160122,
+      "occ_tp": 1463,
+      "occ_fp": 0,
+      "occ_fn": 3783,
+      "occ_stats": {
+        "departures_seen": 247,
+        "departures_credited": 150,
+        "released_zone_steps": 1463
+      },
+      "mae_curr_action": 0.0033929921530918947,
+      "mae_lag_action": 0.0033891564878602153
+    }
+  ],
+  "breakdown_5_7d": {
+    "building_train_1/fairbanks_1": {
+      "00_06": {
+        "elec_cost": 8.17565591353923,
+        "gas_cost": 83.86181504686829,
+        "carbon": 498.31367395585403,
+        "prod": -0.11192830605432391,
+        "reward": -9.692955303435156,
+        "steps": 504
+      },
+      "06_12": {
+        "elec_cost": 43.35723201930523,
+        "gas_cost": 352.3259052754147,
+        "carbon": 2098.0889679030515,
+        "prod": -0.2223773678597354,
+        "reward": -39.628447255905485,
+        "steps": 504
+      },
+      "12_13": {
+        "elec_cost": 4.538873374462128,
+        "gas_cost": 40.78301779285539,
+        "carbon": 242.50653436779976,
+        "prod": -9.542116094962694e-05,
+        "reward": -4.426102983168676,
+        "steps": 84
+      },
+      "13_19": {
+        "elec_cost": 23.710051104426384,
+        "gas_cost": 215.16222286922857,
+        "carbon": 1279.1063768677413,
+        "prod": -0.2694651582406493,
+        "reward": -23.570833785051946,
+        "steps": 504
+      },
+      "19_24": {
+        "elec_cost": 0.0,
+        "gas_cost": 0.8406052282080054,
+        "carbon": 4.9504378768615425,
+        "prod": 0.0,
+        "reward": -0.09315437829354778,
+        "steps": 420
+      }
+    },
+    "building_train_7/fairbanks_7": {
+      "00_06": {
+        "elec_cost": 1.8412466244772077,
+        "gas_cost": 10.288385660387576,
+        "carbon": 79.18233304377645,
+        "prod": -0.15509521588683128,
+        "reward": -1.5722938448016066,
+        "steps": 504
+      },
+      "06_12": {
+        "elec_cost": 8.043280304409564,
+        "gas_cost": 41.63780984468758,
+        "carbon": 320.71915386617184,
+        "prod": -0.3641890371891918,
+        "reward": -6.055587929207832,
+        "steps": 504
+      },
+      "12_13": {
+        "elec_cost": 0.9241640446707606,
+        "gas_cost": 2.5185695867985487,
+        "carbon": 19.614060953259468,
+        "prod": -2.3798788788553793e-05,
+        "reward": -0.35829053493216634,
+        "steps": 84
+      },
+      "13_19": {
+        "elec_cost": 5.244127715937793,
+        "gas_cost": 11.171481998637319,
+        "carbon": 87.54558549076319,
+        "prod": -0.4271102759536234,
+        "reward": -1.89156417560298,
+        "steps": 504
+      },
+      "19_24": {
+        "elec_cost": 0.0,
+        "gas_cost": 0.0,
+        "carbon": 0.0,
+        "prod": 0.0,
+        "reward": 0.0,
+        "steps": 420
+      }
+    },
+    "building_train_2/fairbanks_2": {
+      "00_06": {
+        "elec_cost": 19.783023978583515,
+        "gas_cost": 139.52095455204835,
+        "carbon": 898.3983172633452,
+        "prod": -0.39869892783463,
+        "reward": -7.9242912541594706,
+        "steps": 504
+      },
+      "06_12": {
+        "elec_cost": 38.63302485644817,
+        "gas_cost": 238.16828352597076,
+        "carbon": 1535.6580233667046,
+        "prod": -0.8215017155754367,
+        "reward": -13.272750322641514,
+        "steps": 504
+      },
+      "12_13": {
+        "elec_cost": 3.275488067418337,
+        "gas_cost": 18.061171501874924,
+        "carbon": 116.5806303024292,
+        "prod": -0.0005546557322304579,
+        "reward": -0.9460656610317528,
+        "steps": 84
+      },
+      "13_19": {
+        "elec_cost": 18.726737232878804,
+        "gas_cost": 104.92073704308132,
+        "carbon": 676.9106609709561,
+        "prod": -0.0028205380948236325,
+        "reward": -5.510447048549395,
+        "steps": 504
+      },
+      "19_24": {
+        "elec_cost": 0.0,
+        "gas_cost": 0.8083653912763111,
+        "carbon": 5.142559214495122,
+        "prod": 0.0,
+        "reward": -0.04240264929103432,
+        "steps": 420
+      }
+    },
+    "building_train_5/denver_3": {
+      "00_06": {
+        "elec_cost": 1.821173399221152,
+        "gas_cost": 11.413595335092396,
+        "carbon": 84.4940641404828,
+        "prod": -0.08276706567266956,
+        "reward": -0.841308903942263,
+        "steps": 504
+      },
+      "06_12": {
+        "elec_cost": 16.596253296360373,
+        "gas_cost": 58.39349907968426,
+        "carbon": 436.2459517577663,
+        "prod": -0.3931011418753485,
+        "reward": -4.30987502989592,
+        "steps": 504
+      },
+      "12_13": {
+        "elec_cost": 4.855858920142055,
+        "gas_cost": 3.0791823683830444,
+        "carbon": 25.022476077079773,
+        "prod": -5.181072037885315e-05,
+        "reward": -0.2784264963120222,
+        "steps": 84
+      },
+      "13_19": {
+        "elec_cost": 26.882581985089928,
+        "gas_cost": 13.855142740329029,
+        "carbon": 115.08727903361432,
+        "prod": -0.0012925445312248485,
+        "reward": -1.3450704173919803,
+        "steps": 504
+      },
+      "19_24": {
+        "elec_cost": 0.0,
+        "gas_cost": 0.0,
+        "carbon": 0.0,
+        "prod": 0.0,
+        "reward": 0.0,
+        "steps": 420
+      }
+    },
+    "building_train_8/fairbanks_8": {
+      "00_06": {
+        "elec_cost": 3.634780405089259,
+        "gas_cost": 30.44014302798314,
+        "carbon": 226.86868344340473,
+        "prod": -0.37678883969783783,
+        "reward": -5.845088787260465,
+        "steps": 504
+      },
+      "06_12": {
+        "elec_cost": 11.814723239280283,
+        "gas_cost": 79.78558261413127,
+        "carbon": 595.7042827904224,
+        "prod": -0.3221539438418404,
+        "reward": -14.589036998324445,
+        "steps": 504
+      },
+      "12_13": {
+        "elec_cost": 0.9156583361327648,
+        "gas_cost": 6.559481001575477,
+        "carbon": 48.93171432428062,
+        "prod": 0.0,
+        "reward": -1.147239991420065,
+        "steps": 84
+      },
+      "13_19": {
+        "elec_cost": 5.195956896059215,
+        "gas_cost": 37.10775111429393,
+        "carbon": 276.7752407141961,
+        "prod": -0.00778455778447551,
+        "reward": -6.517363295512041,
+        "steps": 504
+      },
+      "19_24": {
+        "elec_cost": 0.0,
+        "gas_cost": 0.4370083773974329,
+        "carbon": 3.228634879924357,
+        "prod": 0.0,
+        "reward": -0.07766535770497285,
+        "steps": 420
+      }
+    }
+  },
+  "elapsed_sec": 1059.1
+}

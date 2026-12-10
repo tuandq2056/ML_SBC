@@ -1,0 +1,4 @@
+policy_name,scenario,building,weather,fold,mode,n_steps,total_r,total_cmf,w1_r,w2_r,w3_r,w4_r,mean_ms_step,wall_sec
+BranchA_Final_v1,building_train_7/fairbanks_7,building_train_7,fairbanks_7,0,gateway,8640,-62.10925624,-0.80019534,-9.68112007,-11.68203626,-20.00373030,-20.74236962,3.1042,347.01
+BranchA_Final_v1,building_train_5/denver_3,building_train_5,denver_3,1,gateway,8640,-28.66932131,-0.87025422,-6.77939413,-7.96254144,-8.36341737,-5.56396836,4.3774,666.93
+BranchA_Final_v1,building_train_2/fairbanks_2,building_train_2,fairbanks_2,1,gateway,8640,-86.98499225,-2.41084559,-27.69509373,-14.64699417,-21.77869938,-22.86420497,4.5601,829.36

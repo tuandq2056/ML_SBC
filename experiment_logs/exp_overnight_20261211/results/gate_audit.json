@@ -1,0 +1,64 @@
+{
+  "gate1_30x7d_and_oof": {
+    "status": "FAIL",
+    "mean_dR": 5e-05,
+    "sum_dCmf": 0.61204,
+    "min_dCmf": -0.03575,
+    "folds": {
+      "0": 0.01612,
+      "1": -0.00208,
+      "2": -0.01389
+    },
+    "ml_oof_pass": true
+  },
+  "gate2_tier2_18x30d": {
+    "status": "SKIPPED_GATE1_FAILED"
+  },
+  "gate3_locked_ood_12x30d": {
+    "status": "LOCKED_UNSEEN_ZERO_LEAKAGE"
+  },
+  "gate4_e2e_and_safety": {
+    "status": "PASS",
+    "nbclient": {
+      "nbclient_288_sec": 25.5,
+      "parquet_bytes": 1030
+    },
+    "day4_harness": {
+      "B2_fb2_day4": {
+        "steps": 1152,
+        "mean_ms_step": 4.224
+      },
+      "B7_fb7_day4": {
+        "steps": 1152,
+        "mean_ms_step": 2.717
+      },
+      "ASHP_b4_dv2_288": {
+        "steps": 288,
+        "mean_ms_step": 1.834
+      },
+      "NaN_injection_B1_phx5": {
+        "steps": 288,
+        "mean_ms_step": 1.683
+      }
+    },
+    "sha256": {
+      "physics_foundation.py": "8aefb94773256af80af923a324591e3e936889882bd407692a9811624ee0571f",
+      "nextgen_physics_base.py": "f1c41c74ec064b633d54e08275f59ac393644c42deac6738be75b3769bf3c5f1",
+      "nextgen_boost_policies.py": "aa0f58da97e72c8b06c9399b9e3ea45145c724ad76b0de5ea1a4733ee5c7e188",
+      "nextgen_apex_hybrid.py": "72e4ab9449d3b6c976de4c56c043383644a4956d003ae3208471259de39cd534",
+      "nextgen_crown_v4.py": "8bd4111710d88f1a42182ad57ecfb12e756a589f887f8e083f1a41cf5fabf977",
+      "nextgen_crown_v5.py": "c1963d7fdf8702bad3576cc3c2e0009e4ce0f86666f368b67226f531f1357612",
+      "nextgen_crown_v6.py": "980c34739aeca43e316ced411f8adfca96e691c344e5a6fd6bd392c0cc18e019",
+      "branch_a_wm_occ_policy.py": "a54ea7b22bdecdb0baa317e536525337964073c07adb9153902a326971cdb3e5"
+    },
+    "max_single_proc_ms": 4.224
+  },
+  "gate5_scientific_rigor": {
+    "status": "PASS",
+    "new_global_hyperparams": 7,
+    "torch_imported": false,
+    "sklearn_in_policy": false
+  },
+  "kaggle_submitted": false,
+  "utc_slots_remaining": 2
+}
