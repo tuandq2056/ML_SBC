@@ -46,6 +46,21 @@ ZONE_ACT_NAMES = (
     "pump_on_cmd",           # 7: Trang thai bat/tat bom nuoc nong {0, 1}
 )
 
+ZONE_STATE_V3_NAMES = ZONE_STATE_NAMES + (
+    "dow_sin",               # 19: sin(ngay trong tuan)
+    "dow_cos",               # 20: cos(ngay trong tuan)
+    "ahu_flow_per_zone",     # 21: Luu luong gio cap AHU / so phong thuoc AHU
+    "ahu_oa_flow_per_zone",  # 22: Luu luong gio tuoi OA / so phong thuoc AHU
+    "ahu_press_obs",         # 23: Ap suat tinh AHU cha quan sat
+    "ahu_cool_req_frac",     # 24: Ti le yeu cau lam lanh AHU cha
+    "hws_heat_req_frac",     # 25: Ti le yeu cau suoi toan toa nha
+    "hws_run_status",        # 26: Trang thai chay bom/boiler quan sat
+)
+
+ZONE_ACT_V3_NAMES = ZONE_ACT_NAMES + (
+    "water_press_cmd",       # 8: Setpoint chenh ap bom nuoc nong [-1, 1]
+)
+
 
 def _natural_key(value: str):
     return tuple(int(x) if x.isdigit() else x for x in re.split(r"(\d+)", str(value)))
@@ -152,18 +167,32 @@ class BuildingSchema:
         self.zone_ahu = np.zeros(self.n_zones, dtype=np.int32)
         self.ahu_sup_obs = []
         self.ahu_oat_obs = []
+        self.ahu_flow_obs = []
+        self.ahu_oa_flow_obs = []
+        self.ahu_press_obs = []
+        self.ahu_cool_req_obs = []
+        self.ahu_zone_counts = np.zeros(self.n_ahu, dtype=np.float64)
         for a_i, ahu in enumerate(self.ahu_ids):
             for room in assignments[ahu]:
                 vav = str(room).replace("room_", "VAV_")
                 if vav in zmap:
                     self.zone_ahu[zmap[vav]] = a_i
+                    self.ahu_zone_counts[a_i] += 1.0
             self.ahu_sup_obs.append(self.fidx.get(f"ahs_{ahu}_supply_air_temperature_sensor", -1))
             self.ahu_oat_obs.append(self.fidx.get(f"ahs_{ahu}_outside_air_temperature_sensor", -1))
+            self.ahu_flow_obs.append(self.fidx.get(f"ahs_{ahu}_supply_air_flowrate_sensor", -1))
+            self.ahu_oa_flow_obs.append(self.fidx.get(f"ahs_{ahu}_outside_air_flowrate_sensor", -1))
+            self.ahu_press_obs.append(self.fidx.get(f"ahs_{ahu}_supply_air_static_pressure_sensor", -1))
+            self.ahu_cool_req_obs.append(self.fidx.get(f"ahs_{ahu}_cooling_request_count", -1))
 
         self.water_sup_obs = self.fidx.get("hws_supply_water_temperature_sensor", -1)
         self.water_press_obs = self.fidx.get("hws_differential_pressure_sensor", -1)
+        self.hws_heat_req_obs = self.fidx.get("hws_heating_request_count", -1)
+        self.hws_run_status_obs = self.fidx.get("hws_run_status", -1)
         self.hod_sin_idx = self.fidx.get("hod_sin_000", -1)
         self.hod_cos_idx = self.fidx.get("hod_cos_000", -1)
+        self.dow_sin_idx = self.fidx.get("dow_sin_000", -1)
+        self.dow_cos_idx = self.fidx.get("dow_cos_000", -1)
         self.cmf_now_idx = self.fidx.get("comfort_mode_now", -1)
         self.cmf_soon_idx = self.fidx.get("comfort_mode_soon", -1)
         self.occ_idx = self.fidx.get("num_occupants", -1)
@@ -237,6 +266,43 @@ class BuildingSchema:
         ])
         return mat.astype(np.float32)
 
+    def extract_zone_state_v3(self, obs: np.ndarray) -> np.ndarray:
+        """Return (V, 27) building-agnostic state including calendar (dow) and AHU/boiler sensors."""
+        base19 = self.extract_zone_state(obs)
+        obs_arr = np.asarray(obs, dtype=np.float64).reshape(-1)
+        z_cnt = np.maximum(self.ahu_zone_counts, 1.0)
+
+        ahu_flow_pz = np.zeros(self.n_ahu, dtype=np.float64)
+        ahu_oa_pz = np.zeros(self.n_ahu, dtype=np.float64)
+        ahu_press = np.zeros(self.n_ahu, dtype=np.float64)
+        ahu_creq = np.zeros(self.n_ahu, dtype=np.float64)
+        for a_i in range(self.n_ahu):
+            fi = self.ahu_flow_obs[a_i]
+            oi = self.ahu_oa_flow_obs[a_i]
+            pi = self.ahu_press_obs[a_i]
+            ci = self.ahu_cool_req_obs[a_i]
+            ahu_flow_pz[a_i] = (float(obs_arr[fi]) / z_cnt[a_i]) if fi >= 0 else 0.0
+            ahu_oa_pz[a_i] = (float(obs_arr[oi]) / z_cnt[a_i]) if oi >= 0 else 0.0
+            ahu_press[a_i] = (float(obs_arr[pi]) / 1000.0) if pi >= 0 else 0.0
+            ahu_creq[a_i] = (float(obs_arr[ci]) / z_cnt[a_i]) if ci >= 0 else 0.0
+
+        dow_sin = float(obs_arr[self.dow_sin_idx]) if self.dow_sin_idx >= 0 else 0.0
+        dow_cos = float(obs_arr[self.dow_cos_idx]) if self.dow_cos_idx >= 0 else 1.0
+        hws_hreq = (float(obs_arr[self.hws_heat_req_obs]) / max(1, self.n_zones)) if self.hws_heat_req_obs >= 0 else 0.0
+        hws_run = float(obs_arr[self.hws_run_status_obs]) if self.hws_run_status_obs >= 0 else -1.0
+
+        extra = np.column_stack([
+            np.full(self.n_zones, dow_sin),
+            np.full(self.n_zones, dow_cos),
+            ahu_flow_pz[self.zone_ahu],
+            ahu_oa_pz[self.zone_ahu],
+            ahu_press[self.zone_ahu],
+            ahu_creq[self.zone_ahu],
+            np.full(self.n_zones, hws_hreq),
+            np.full(self.n_zones, hws_run),
+        ]).astype(np.float32)
+        return np.concatenate([base19, extra], axis=1)
+
     def action_to_zone_matrix(self, action: Mapping[str, np.ndarray]) -> np.ndarray:
         cont = np.asarray(action["continuous_action"], dtype=np.float32)
         disc = np.asarray(action["discrete_action"], dtype=np.float32)
@@ -261,6 +327,38 @@ class BuildingSchema:
         ])
         return mat.astype(np.float32)
 
+    def action_to_zone_matrix_v3(self, action: Mapping[str, np.ndarray]) -> np.ndarray:
+        """Return (V, 9) lossless per-zone action matrix including boiler water_press_cmd."""
+        base8 = self.action_to_zone_matrix(action)
+        cont = np.asarray(action["continuous_action"], dtype=np.float32)
+        water_p = float(cont[self.water_press_idx]) if self.water_press_idx is not None else -1.0
+        return np.concatenate([base8, np.full((self.n_zones, 1), water_p, dtype=np.float32)], axis=1)
+
+    def extract_zone_comfort_regret(self, reward_info: Any, ref_dev_k: float = 5.0) -> tuple[np.ndarray, np.ndarray]:
+        """Return strictly-offline ground-truth (z_occ, z_cmf_regret) matching simulator sum."""
+        z_occ = np.zeros(self.n_zones, dtype=np.float32)
+        z_shortfall = np.zeros(self.n_zones, dtype=np.float64)
+        ri_map = reward_info.zone_reward_infos
+        for i, zid in enumerate(self.zone_ids):
+            rk = zid if zid in ri_map else zid.replace("VAV_", "room_")
+            if rk not in ri_map:
+                continue
+            zi = ri_map[rk]
+            occ = float(zi.average_occupancy)
+            tz = float(zi.zone_air_temperature)
+            h_sp = float(zi.heating_setpoint_temperature)
+            c_sp = float(zi.cooling_setpoint_temperature)
+            dev = max(0.0, tz - c_sp, h_sp - tz)
+            sf = (dev / ref_dev_k) if dev <= ref_dev_k else (1.0 + ((dev - ref_dev_k) / ref_dev_k) ** 2)
+            z_occ[i] = occ
+            z_shortfall[i] = occ * sf
+        tot_occ = float(np.sum(z_occ))
+        if tot_occ > 0.0:
+            z_regret = -(z_shortfall / tot_occ).astype(np.float32)
+        else:
+            z_regret = np.zeros(self.n_zones, dtype=np.float32)
+        return z_occ, z_regret
+
     def pack_action(
         self,
         ahu_temp: np.ndarray,
@@ -271,6 +369,7 @@ class BuildingSchema:
         pump_on: int,
         damper: np.ndarray,
         reheat: np.ndarray,
+        water_press: float | None = None,
     ) -> dict[str, np.ndarray]:
         cont = np.zeros(self.n_continuous, dtype=np.float32)
         disc = np.zeros(self.n_discrete, dtype=np.int32)
@@ -283,10 +382,11 @@ class BuildingSchema:
         if self.water_temp_idx is not None:
             cont[self.water_temp_idx] = float(np.clip(water_temp, -1.0, 1.0))
         if self.water_press_idx is not None:
-            cont[self.water_press_idx] = 1.0 if pump_on else -1.0
+            cont[self.water_press_idx] = float(np.clip(water_press, -1.0, 1.0)) if water_press is not None else (1.0 if pump_on else -1.0)
         if 0 <= self.water_discrete_idx < self.n_discrete:
             disc[self.water_discrete_idx] = int(bool(pump_on))
 
         cont[self.damper_act_idx] = np.clip(damper, -1.0, 1.0)
         cont[self.reheat_act_idx] = np.clip(reheat, -1.0, 1.0)
         return {"continuous_action": cont, "discrete_action": disc}
+
