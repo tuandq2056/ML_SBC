@@ -50,6 +50,18 @@ Chi tiet ly thuyet, kien truc va quy trinh push file xem tai [`WORKFLOW.md`](WOR
 
 ---
 
+## World Model (`wm_lab/`) & Tập Dữ liệu Tiệm cận Tối ưu V3 · 11/12/2026
+
+[Báo cáo đầy đủ cho nhóm (`wm_lab/REPORT_DATA_V3_AND_WM.md`)](wm_lab/REPORT_DATA_V3_AND_WM.md) · [Notebook thu thập Kaggle CPU](wm_lab/run_near_optimal_kaggle.ipynb)
+
+- **Kiểm toán `Data v3` & `v2` theo `arXiv:2408.07986v1`:** `Data v3` (`42` eps explore) chỉ có `4.8%` quỹ đạo vào sweet-spot `[0.03, 0.35]` (`mean = +0.0119`, `32.9%` block `1h` ban đêm nổ mẫu số), còn `wm_lab v2` (`fold1_v2_train`) sụp đổ `100.0%` (`mean = +1.3612`), dẫn tới `DPC_FineTuned` thua sâu trên Fold 1 (`phoenix_6 -41.857`, `fairbanks_2 -399.641`, `denver_3 -35.589` vs `Crown_v6_Base -4.030 / -12.204 / -2.161`).
+- **Bộ dữ liệu `Near-Optimal V3` (`27D` state, `9D` action, `ep_last_state`, `z_cmf_regret`, `OU rho=0.80`, `sigma=0.05`, `disc_scale=0.025`, `hold=2`, nhánh `OccRelax6`):**
+  - Sửa bug khóa `VAV_*` vs `room_*` trong `zone_reward_infos` đưa sai số cộng gộp tiện nghi từng phòng từ `1.2470` xuống **`1.19e-07`**, và thêm `ep_last_state` giảm lỗi biên tập `6.4805°C -> 0.0°C`.
+  - Trên **Pilot-6 V3** (`30` eps $\times$ `864` bước, `1,395,360` mẫu zone): **`100.0%` vào vùng `[-0.05, 0.35]`**, **`0.0%` sụp đổ**, `mean delta_tau = +0.0795`.
+  - **Kiểm chứng học trên Fold 1 unseen (`validate_dataset_v3.py`):** `27D/9D` giảm `eng_MAE` (`0.02965 -> 0.02446`) và `dt_MAE` (`0.0635°C -> 0.0511°C`); Value Critic `H=24` thắng `H=1` (`RTG_MAE: 0.1307 -> 0.1108`, `Pearson: 0.7980 -> 0.8763`); chuyển AWR từ `TD(0)` thô (lệch `90x` ngày/đêm) sang phản thực tế `CRN` nâng `denver_3` lên **`-15.763`** (`>2.2x` so với `DPC v2`) và xác nhận cần chạy đủ 30 kịch bản trên Kaggle ([`run_near_optimal_kaggle.ipynb`](wm_lab/run_near_optimal_kaggle.ipynb)) để mọi Fold đủ cả 5 khí hậu.
+
+---
+
 ## Chi tiet tung Dot (Dien theo mau sau moi lan chay Kaggle)
 
 ### Wave 0: CPU Data Collection & Building Trend Profiling (`collect_and_profile.ipynb`)

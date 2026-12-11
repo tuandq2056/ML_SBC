@@ -62,7 +62,9 @@ Hệ thống HVAC thương mại là một trong những nguồn tiêu thụ nă
 | `Per-AHU DeepFreeze` (`285f552`) | Bù sáng sớm `OAT < -10°C` | `B2/fb2 +0.2253` vs **`B1/fb1 -0.1315`** | *(Gate giữ Zero-Init)* | Đánh đổi giữa 2 tòa lạnh |
 | `BranchB_CleanSlate_v1` (`5bde726`) | Viết mới hoàn toàn bằng NumPy | Canary `8x7d = -7548.85` (`0/8`) | — | Loại ngay do thiếu điều phối tải thấp |
 | `BranchA_Final_v1` (`5bde726`) | `occ_min_samples=4 + tau_rev=0.45 + gamma_occ` | Canary `+0.01499`; `30x7d +0.00005`; `3x30d -0.19240` | *(FAIL Gate 1, 0-submit)* | Thu hồi `tau_rev=0.45` gãy Tuần 2–4 |
-| `BranchA_Abl_noRev` (`5bde726`) | Tắt thu hồi (`tau_rev=999.0`) | Canary `8x7d = +0.09169` (`8W/0L`) | `[Chờ kiểm định 30x7d/30d]` | Ứng viên sáng giá nhất trên Base |
+| `BranchA_Abl_noRev` (`5bde726`) | Tắt thu hồi (`tau_rev=999.0`) | Canary `8x7d = +0.09169` (`8W/0L`) | — | Nền tảng dẫn tới `CleanV3_Comp2` |
+| `Crown v7 OccRelax6` (`4589337`) | Nới standby trống `3 K -> 6 K` (`0` RL) | `30x30d: 0.00666206 -> 0.00666018` (`7W/23T/0L`) | *(Chưa submit)* | Tiết kiệm `-124.1 kWh` gas (chủ yếu `B7, B1`) |
+| **`CleanV3_Comp2`** (`c992780`) | `H1 moved>=2 + H3 flow-return + H4 precond` (`0` RL) | **`18x30d +0.20419` (`13/5`), `12x30d OOD +0.32619` (`9/3`)** | *(Ước tính `-0.0000236` LB)* | Vượt chuẩn trên cả `2` tòa `ASHP` lạ; còn yếu ở nóng |
 
 *(Tham chiếu công khai trong tài liệu nhóm: `nmindui` / `vietnguyen1004` = `0.00953`, `elreyleon` = `0.00946`.)*
 
@@ -74,24 +76,23 @@ Hệ thống HVAC thương mại là một trong những nguồn tiêu thụ nă
   - `denver_3` (`B5`): `PIDWaterReset = -10.731`, `DPC_Imit_Only = -39.880`, `DPC_FineTuned = -35.589`, **`Crown_v6_Base = -2.161`**.
 - **Giải thích khoa học (Negative Result):** Dù `PerZoneAHUPolicyNet` bắt chước `Crown` đạt `ContMAE = 0.0468` và độ chính xác bật/tắt AHU `98.4%` trên tập Val, sai số `0.114°C` của mạng Neural tĩnh vẫn lớn hơn ~`10×` so với mô hình vật lý thích nghi online `Lag-Aligned 2R2C` (`0.004–0.011°C` MAE trong `oof_ml_metrics.json`), và phép `mean-pool` trên tòa `85` phòng làm mờ tín hiệu của vài phòng góc đóng băng khiến bơm không bật ở `fairbanks_2`.
 
-### 4.3. Kết quả kiểm toán chất lượng tập dữ liệu theo `arXiv:2408.07986v1`
+### 4.3. Kết quả kiểm toán & kiểm chứng tập dữ liệu Near-Optimal V3 (`arXiv:2408.07986v1`)
 
-| Tập dữ liệu (Tầng khám phá) | Chính sách tham chiếu $r_{\text{opt}}$ | Mean $\delta_\tau$ | Tỷ lệ vào Sweet-Spot `[0.03, 0.35]` | Tỷ lệ sụp đổ (`>0.50`) | Nhận xét |
+| Tập dữ liệu | Chính sách tham chiếu $r_{\text{opt}}$ | Mean $\delta_\tau$ | Vùng chuẩn `[-0.05, 0.35]` | Sụp đổ (`>0.50`) | Nhận xét & Kiểm chứng học |
 |---|---|---:|---:|---:|---|
-| **`Data v3`** (`42` eps explore) | `EmptyDay` (`~0.010`) | `+0.0119` | **`4.8%`** (`90.5% < 0.03`) | `0.0%` | Quá sát Anchor; `32.9%` block `1h` ban đêm chia gần `0` gây nổ số |
-| **`wm_lab v2`** (`20` eps train) | `Crown v6` (`0.00958`) | `+1.3612` | **`0.0%`** | **`100.0%`** | Bơm nhiễu mọi bước (`sigma=0.22`, lật bit 6%) làm sập toàn bộ |
-| **`Near-Optimal` hiệu chuẩn** (`sigma=0.04, disc=0.08/K, hold=3`) | `Crown v6` (`0.00958`) | **`+0.1464`** | **`83.3%`** | **`0.0%`** | Đạt chuẩn phân phối cận tối ưu trên cả `fairbanks_1` & `phoenix_6` |
-| **Bản thu full 3-Fold (`120` eps, Kaggle)** | `Crown v6` (`0.00958`) | `[TBD]` | `[TBD]` | `[TBD]` | Đang chạy trên [`run_near_optimal_kaggle.ipynb`](wm_lab/run_near_optimal_kaggle.ipynb) |
+| **`Data v3`** (`42` eps explore) | `EmptyDay` (`~0.010`) | `+0.0119` | `4.8%` (`[0.03..0.15]`) | `0.0%` | Quá sát Anchor; `32.9%` block `1h` ban đêm nổ mẫu số |
+| **`wm_lab v2`** (`20` eps explore) | `Crown v6` (`0.00958`) | `+1.3612` | `0.0%` | `100.0%` | Bơm nhiễu mọi bước làm sập; `cmf_err=0.8126`, `next_t_err=6.48°C` |
+| **Pilot-6 đầu (`disc=0.08, hold=3`)** | `Crown v6` (`0.00958`) | `+0.1939` | `83.3%` | `12.5%` | `3` ca lật bơm gây sụp; phát hiện lỗi khóa `VAV_*` vs `room_*` |
+| **`Near-Optimal V3 Pilot-6` (`27D/9D, OU rho=0.80, disc=0.025, hold=2`)** | `Crown v6` (`0.00958`) | **`+0.0795`** | **`100.0%`** | **`0.0%`** | `cmf_err=1.19e-7`, `next_t_err=0.0`; `H=24` Critic `Pearson 0.8763` (vs `H=1` `0.7980`); `denver_3 AWR -15.763` |
+| **Full 3-Fold 7 ngày (`150` eps, Kaggle)** | `Crown v6` (`0.00958`) | `[TBD]` | `[TBD]` | `[TBD]` | Đồng bộ tại [`run_near_optimal_kaggle.ipynb`](wm_lab/run_near_optimal_kaggle.ipynb) (`steps=2016`) |
 
 ---
 
 ## 5. Discussion: Khoảng trống thật & Hướng hoàn thiện
 
-1. **Giải phẫu vị trí mất điểm (`audit.py` + `discovery_metrics.json`):** `97.1%–97.3%` phần lỗ của `Crown v6 Base` là Energy+Carbon (`2.7%–2.9%` Comfort). Ở vùng nóng (`phoenix_6`), nhiệt độ trung bình giờ làm đã bám trần `23.74°C / 23.9°C`, không còn biên nới comfort vào phòng có người. Mỏ vàng thật nằm ở **nhận diện phòng trống buổi chiều ($\ge 13\text{:}00$)** (`Afternoon Oracle +0.188..+0.860`/5 ngày, nơi `Crown v6` đang có recall `0.0%` trên `B2/fairbanks_2`).
-2. **Bài học về kiểm định dài hạn:** Chênh lệch giữa `train_steps=1,368` / `val=2,016` với bài thi `8,640` bước (30 ngày) và số tòa train nhỏ ($n=4$ tòa/fold) là nguồn gốc chính gây overfit ở SMDP PPO và `tau_rev=0.45`.
-3. **Kế hoạch khép kín tiếp theo (`[Chờ kết quả Kaggle]`):**
-   - Sinh đủ bộ dữ liệu **Near-Optimal 30 kịch bản (`120` episodes)** trên Kaggle CPU làm tài nguyên chung cho huấn luyện không bị overfit.
-   - Kiểm chứng dứt điểm **`BranchA_Abl_noRev`** và tích hợp trực tiếp bộ lọc Bayes bảo toàn tổng `_causal_occ_empty_probs` (đã đạt OOF Precision `72.5%–86.0%`, Recall `44.8%–48.5%` tại `tau = 0.80`) lên `Crown v6 Base` qua đủ 3 cổng `30x7d -> 18x30d -> OOD`.
+1. **Giải phẫu vị trí mất điểm (`audit.py` + `discovery_metrics.json`):** `97.1%–97.3%` phần lỗ của `Crown v6 Base` là Energy+Carbon (`2.7%–2.9%` Comfort). Ở vùng nóng (`phoenix_6`), nhiệt độ trung bình giờ làm đã bám trần `23.74°C / 23.9°C`, không còn biên nới comfort vào phòng có người. Mỏ vàng thật nằm ở **nhận diện phòng trống buổi chiều ($\ge 13\text{:}00$)** (`Afternoon Oracle +0.188..+0.860`/5 ngày, nơi `CleanV3_Comp2` vừa ghi nhận `+0.20419` trên `18x30d` và `+0.32619` trên `12x30d OOD`).
+2. **Bài học cho Offline RL trong HVAC (`validate_dataset_v3.py`):** Dùng `TD(0)` thô trên chu kỳ ngày–đêm làm trọng số AWR lệch `90x` nghiêng về ban đêm (`OFF`); cần lợi thế phản thực tế cùng bước `CRN`, `max+mean pooling`, cửa sổ lịch sử $H=24$, và đủ cả `5` khí hậu trong mọi Fold huấn luyện.
+3. **Bước chạy tiếp theo:** Chạy [`wm_lab/run_near_optimal_kaggle.ipynb`](wm_lab/run_near_optimal_kaggle.ipynb) bản V3 (`2,016` bước, ~25 phút CPU) để thu trọn bộ `near_opt_v3_all30_s2016.npz` phục vụ huấn luyện và đối chứng 3-Fold hoàn chỉnh cho toàn nhóm.
 
 ---
 
