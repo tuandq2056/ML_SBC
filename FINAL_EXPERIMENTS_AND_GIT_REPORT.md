@@ -21,10 +21,10 @@
 | `12-01` | **NextGen Apex v2 (`apex_base_clean`)** | Asymmetric Smooth Margin + Poisson Vacancy `15m/30m` | `2016s = -12.2322` / `30d = -71.9737` | — | Cứu `B7/phoenix_3` (`+0.4565` trên 30d) |
 | `12-02` | **NextGen Crown v4 (`0bc926f`)** | `262K` standby + `CtrlY` RLS + `theta[:,5]` `0.80` + MPC | `2016s = -12.0703` / `30d = -70.0733` | **`0.00971`** | Bước nhảy lớn thứ 2 (`-0.00013`) |
 | `12-05` | **NextGen Crown v5 (`202829f`)** | `Crown v4` + `H1b` căn bước `05:55` (`OAT < 8°C`) | — | — | Tiền đề cho `Crown v6` |
-| `12-06` | **`NextGen Crown v6 Base` (`c274ce9`)** | `Crown v5` + **`Thermal OccSense`** (`0` RL) | Fold 1 `2016s = -9.6974` (`+0.0252` vs `v4`) | **`0.00953`** | **KỶ LỤC CAO NHẤT TOÀN DỰ ÁN** |
+| `12-06` | **`NextGen Crown v6 Base` (`c274ce9`)** | `Crown v5` + **`Thermal OccSense`** (`0` RL) | Fold 1 `2016s = -9.6974` (`+0.0252` vs `v4`) | **`0.00958`** | **KỶ LỤC CAO NHẤT TOÀN DỰ ÁN** |
 | `12-07..09` | **`Crown v6 + SMDP v5` (các bản RL)** | `o1_lrn`, `o2_morn/peak`, `o3` (`efb3d53`, `706f750`, v5 PPO) | Fold 1 `-9.6963` đến `-9.6949` | `0.00958` → **`0.00960`** | Overfit OOF/comfort -> **thua nặng Base** |
 | `12-09` | **`Crown v6 ModeStep` (`98cf847`)** | `0` RL, đóng băng `model_error` lúc đổi ca `06/19h` | `30` scens `+0.00977` (`18W/12L`) | **`0.00960`** | Thắng nhờ 1 outlier `B1`, rớt LB |
-| `12-08..10` | **`010ac57` / `3ed1574` (`results (3)`)** | Online Calibration + Zero-Comfort-Debt Gate (`worst >= -0.005`) | `Stage1_CF`: `010ac57 +0.0007` (`7W/2L`) / `results(3) +0.0001` (`worst=-0.0087`) | — | Cổng tự bảo vệ giữ `Zero-Init` (`0.00953`) |
+| `12-08..10` | **`010ac57` / `3ed1574` (`results (3)`)** | Online Calibration + Zero-Comfort-Debt Gate (`worst >= -0.005`) | `Stage1_CF`: `010ac57 +0.0007` (`7W/2L`) / `results(3) +0.0001` (`worst=-0.0087`) | — | Cổng tự bảo vệ giữ `Zero-Init` (`0.00958`) |
 | `12-10` | **`285f552` (`results (4)` & 6-tòa `fairbanks`)** | Đồng bộ `Per-AHU DeepFreeze` vào worker + khóa `O2/O3` sát tường | Fold 1 `Stage1_CF = +0.0241` (`1W/0L`); nhưng 6 tòa `fairbanks`: `B2 +0.2253` vs **`B1 -0.1315`** (`W/L = 1/1`) | — | Bác bỏ mở rộng `DeepFreeze` (`Zero-Init` thắng) |
 
 ---
@@ -94,12 +94,12 @@ Giai đoạn chuyển từ vá lỗi trên `EmptyDayConsistentPolicy` sang xây 
 - **Crown v5 (`202829f` — `nextgen_crown_v5.py`):** Thêm `H1b` (`final_step_lead_n=1, final_step_oat_c=8.0`) căn chỉnh bước cuối `05:55` trước mốc chấm `06:00` (cùng các công tắc `H1`, `H2a`, `H2b`, `H3`, `H4` mặc định `OFF`).
 - **Crown v6 (`c274ce9` — `nextgen_crown_v6.py`):** Thêm **`Causal Thermal Occupancy Sensing` (`Thermal OccSense`)** phát hiện phòng đã trống người buổi chiều qua độ lệch nhiệt nhân quả để giải phóng tải điều hòa, cùng `enable_v6_multi_pressure=False` và sau này thêm `enable_v6_mode_step_drift=False`.
   - **Kết quả Fold 1 OOF:** Từ `-9.7226` (`Crown v4`) nhảy vọt lên **`-9.6974` (`+0.0252`/kịch bản, `9 Thắng / 1 Hòa / 0 Thua`)**.
-  - **Kết quả Kaggle LB:** Đạt **`0.00953`** — cải thiện **`-0.00018`** so với `Crown v4` (`0.00971`) và trở thành **mốc tốt nhất toàn dự án**.
+  - **Kết quả Kaggle LB:** Đạt **`0.00958`** — cải thiện **`-0.00018`** so với `Crown v4` (`0.00971`) và trở thành **mốc tốt nhất toàn dự án**.
 
 ---
 
 ### Giai đoạn 5: Chuỗi Tiến Hóa SMDP v5 trên Crown v6 & Chiến Dịch Chống Overfit (`20405ba` → `98cf847`, `12-06` → `12-09`)
-Mục tiêu giai đoạn này là dạy `SMDP Options v5` vượt lên trên `Crown v6 (0.00953)`:
+Mục tiêu giai đoạn này là dạy `SMDP Options v5` vượt lên trên `Crown v6 (0.00958)`:
 
 1. **SMDP v5 đầu tiên (`20405ba`, `32b619a`, `7f210dd`):**
    - Tích hợp `gamma_opt = 1.0`, `zero_anchor_relax = True`, `zero_baseline = True` theo RMS, `climate_balance`, feature POMDP, kênh `comfort_guard`.
@@ -120,7 +120,7 @@ Mục tiêu giai đoạn này là dạy `SMDP Options v5` vượt lên trên `Cr
      - `efb3d53` (`meoluoi3`): **`0.00959`**
      - `Crown v5 PPO` (`TuanDinhVN`): **`0.00959`**
      - `smdp_trained` (`Phong NguyenD`): **`0.00960`**
-   - **Tất cả đều thua nặng `Crown v6 Base (0.00953)`** và tụt dần khi `relax_u` mở rộng.
+   - **Tất cả đều thua nặng `Crown v6 Base (0.00958)`** và tụt dần khi `relax_u` mở rộng.
 6. **Chiến dịch chống Overfit (`180a2ab`, `3a47bc7`, `010ac57`, `29cc4d7`, `a71f024`, `98cf847`):**
    - `180a2ab`: Thêm per-AHU headroom calm shield `[0.25, 1.0]`, thay 4 feature chết (`tank_sign`, `ahu_tg_spread`, `zt_occ_std_norm`, `reheat_conflict_norm`), siết `O3` `16°C`.
    - `3a47bc7` + `010ac57`: Thêm **Test-Time Online Safe Self-Calibration** (`opt_trust`, `ahu_trust` tự giảm/khóa về `0.0` khi vi phạm comfort), siết Stage-1 phạt comfort `4.0x`, thêm **Zero-Comfort-Debt Gate** (`worst_d >= -0.005`, `wins >= losses + 2`, `total_dcmf >= -0.003`), và sửa lỗi `KeyError: 'mixed'` (kèm regression test).
@@ -129,14 +129,14 @@ Mục tiêu giai đoạn này là dạy `SMDP Options v5` vượt lên trên `Cr
    - **Mode 2 (`98cf847` — `Stage1_CF` đủ 3 Fold, tắt PPO):** Trung bình `30` kịch bản `-12.0094` vs `-12.0180` (**`+0.0086`, `d_cmf = +0.2403` dương cả 3/3 Fold**, `17W/11L/2T`), gồm `Fold 0 (+0.0258)`, `Fold 1 (+0.0007)`, `Fold 2 (-0.0007)`.
    - **Mode 3 (`98cf847` — Thuần vật lý `Crown v6`, `30` kịch bản):**
      - `crown_v6_modestep` (`enable_v6_mode_step_drift=True`): `mean_dR = +0.00977` (`18W/12L`, `Fold 0 +0.02511`, `Fold 1 +0.00132`, `Fold 2 +0.00288`), bác bỏ `mp2` (`7W/23L`) và `full_both` (`11W/19L`).
-     - **Nộp Kaggle LB thực tế (`Submit Crown v6 ModeStep`, `0` RL):** đạt **`0.00960`** — tiếp tục thua `Crown v6 Base (0.00953)`.
+     - **Nộp Kaggle LB thực tế (`Submit Crown v6 ModeStep`, `0` RL):** đạt **`0.00960`** — tiếp tục thua `Crown v6 Base (0.00958)`.
 
 ---
 
 ### Giai đoạn 6: Giải Phẫu White-Box (`audit.py`), Kiểm Chứng `results (3)` & Hoàn Thiện `285f552` (`2026-12-09` → `12-10`)
 Để thoát khỏi vòng lặp tối ưu "hộp đen", chúng ta đã giải phẫu trực tiếp cả dữ liệu CSV 30 kịch bản lẫn chạy đối chứng từng đồng hồ `Fan / Chiller / Gas / Comfort / Reheat Conflict` trên từng pha (`OCC`, `PRECOND`, `NIGHT`):
 
-1. **Giải mã bảng ngân sách điểm thật của `Crown v6 Base (0.00953)`:**
+1. **Giải mã bảng ngân sách điểm thật của `Crown v6 Base (0.00958)`:**
    - Trên 30 kịch bản (`2016s`): Mean `total_r = -12.0180`, trong đó **`Energy + Carbon = -11.6748` (`97.1%`)**, chỉ có **`Comfort = -0.3432` (`2.9%`)**.
    - Trên 30 ngày (`8640s`, Fold 1): Mean `total_r = -38.0145`, trong đó **`Energy + Carbon = -36.9936` (`97.3%`)**, **`Comfort = -1.0209` (`2.7%`)**.
    - **Bản chất `Crown v6 Base` ở các pha (qua `audit.py`):**
@@ -152,7 +152,7 @@ Mục tiêu giai đoạn này là dạy `SMDP Options v5` vượt lên trên `Cr
      - Giữ **`+0.0000` lệch tuyệt đối** trên cả 5 điểm thường/nóng (`atlanta_3`, `denver_8`, `singapore_1`, `phoenix_1`, `phoenix_6`).
      - Tăng **`+0.1993`** (`cmf = +0.5189`, `en = -0.3196`) trên `fairbanks_2` (`600` bước).
 4. **Kiểm tra phiên Kaggle `3ed1574` (`~/Downloads/results (3)`, `Dec 10 02:59`) & bản vá `285f552`:**
-   - `results (3)` đạt `Stage1_CF = +0.0001` (`7W/3L`, `worst = -0.0087` ở `phoenix_6`), `Iter 05 = -0.0021` (`d_cmf = -0.0281`), `Iter 10 = -0.0015` (`d_cmf = -0.0231`) -> cổng `Zero-Comfort-Debt` giữ `zero_init_identity: True` (`Base 0.00953`).
+   - `results (3)` đạt `Stage1_CF = +0.0001` (`7W/3L`, `worst = -0.0087` ở `phoenix_6`), `Iter 05 = -0.0021` (`d_cmf = -0.0281`), `Iter 10 = -0.0015` (`d_cmf = -0.0231`) -> cổng `Zero-Comfort-Debt` giữ `zero_init_identity: True` (`Base 0.00958`).
    - Phát hiện bug trong `3ed1574`: `_smdp_rollout_worker` / `_smdp_cf_oracle_worker` vẫn tạo `NextGenCrownV6Policy` nên chưa kích hoạt `Per-AHU DeepFreeze` khi train/val, và `O3_EOD` (`rel=0.52`) vẫn đẩy `phoenix_6` lệch nhánh `-0.0087`.
    - Commit **`285f552`** đã đồng bộ `_build_policy_for_worker`, chặn `o1_lrn` trễ dưới `0°C`, và siết `O2 >= 0.24 K`, `O3 >= 0.18 K` (`rel <= 0.35`, `o3_trust = 0.45`), pass `7/7` test pytest (`17.04s`).
 5. **Kiểm chứng `285f552` trên Kaggle (`~/Downloads/results (4)`) & Đối chứng đủ `6` tòa `fairbanks` (`2,016` bước):**
@@ -161,11 +161,11 @@ Mục tiêu giai đoạn này là dạy `SMDP Options v5` vượt lên trên `Cr
      - `building_train_2/fairbanks_2`: **`+0.22532`** (`dCmf = +0.66912`, `dEn = -0.44381`)
      - `building_train_1/fairbanks_1`: **`-0.13145`** (`dCmf = +0.06819`, `dEn = -0.19964` — đốt thêm gas đắt hơn phần comfort cứu được!)
      - `B4/fairbanks_4`, `B5/fairbanks_5`, `B7/fairbanks_7`, `B8/fairbanks_8`: **`+0.00000`**
-     - Tổng `6` tòa: `MEAN_dR = +0.01564`, `W/L = 1/1`, `worst = -0.13145`. Kết quả xác nhận `Per-AHU DeepFreeze` cũng lặp lại mẫu hình đánh đổi `B2` lấy `B1` giống `ModeStep`, nên việc cổng an toàn giữ `Zero-Init` (`Crown v6 Base = 0.00953`) là quyết định đúng đắn nhất.
+     - Tổng `6` tòa: `MEAN_dR = +0.01564`, `W/L = 1/1`, `worst = -0.13145`. Kết quả xác nhận `Per-AHU DeepFreeze` cũng lặp lại mẫu hình đánh đổi `B2` lấy `B1` giống `ModeStep`, nên việc cổng an toàn giữ `Zero-Init` (`Crown v6 Base = 0.00958`) là quyết định đúng đắn nhất.
 
 ---
 
-## 3. Kết Luận Học Thuật: Vì Sao SMDP PPO Kiểu Này Không Phù Hợp Để Vượt `Crown v6 Base (0.00953)`?
+## 3. Kết Luận Học Thuật: Vì Sao SMDP PPO Kiểu Này Không Phù Hợp Để Vượt `Crown v6 Base (0.00958)`?
 
 1. **Sample Size quá nhỏ (`n << p`):** `1,369` tham số chỉ học trên `4` tòa nhà train (`60–76` option/iter) -> Variance cao, dễ học thuộc hình học 4 tòa train (qua `log_n_zones`, `log_c_tot`, `prev_day_occ_peak`).
 2. **Hàm thưởng bất đối xứng cực đoan:** Dư địa nới band bên trong `Crown v6` chỉ còn `0.16–0.18°C` (`+0.0007` ở 7 ngày / `+0.0036` ở 30 ngày ≈ `0.007%–0.009%`), trong khi trượt nhẹ ra ngoài band bị phạt comfort gấp hàng chục nghìn lần tiền điện 1 bước -> kỳ vọng RL dễ bị nổ ngược ở tòa lạ (`0.00958 -> 0.00960`).
@@ -175,4 +175,4 @@ Mục tiêu giai đoạn này là dạy `SMDP Options v5` vượt lên trên `Cr
 
 ### Hướng đi hợp bản chất Machine Learning hơn (nếu tiếp tục phát triển)
 - Thay **Macro SMDP nới band** bằng **Online System Identification / Calibration theo từng AHU (`Per-AHU`)** (như cơ chế `Per-AHU DeepFreeze`) để sửa sai số ước lượng thực tế mà không chạm vào các điểm thường đã tối ưu.
-- Hoặc bài toán **Supervised / Online Occupancy & Load Estimation per-Zone** đánh thẳng vào **`97% Energy + Carbon`** (nơi `Crown v6` từng nhảy từ `0.00971 → 0.00953`) thay vì đi ép tiếp vào `0.16°C` biên comfort.
+- Hoặc bài toán **Supervised / Online Occupancy & Load Estimation per-Zone** đánh thẳng vào **`97% Energy + Carbon`** (nơi `Crown v6` từng nhảy từ `0.00971 → 0.00958`) thay vì đi ép tiếp vào `0.16°C` biên comfort.
