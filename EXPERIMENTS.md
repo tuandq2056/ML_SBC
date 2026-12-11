@@ -33,6 +33,23 @@ Chi tiet ly thuyet, kien truc va quy trinh push file xem tai [`WORKFLOW.md`](WOR
 
 ---
 
+## Crown v7 thuần vật lý · 11/12/2026
+
+[Phương pháp, kết quả và giới hạn](experiment_logs/wave_crown_v7_physics/README.md) · [Notebook và mã nguồn](notebooks/crown_v7_physics/README.md)
+
+Điểm dưới đây là trung bình trị tuyệt đối của reward trung bình mỗi bước trên 30 kịch bản train × 8.640 bước. Điểm thấp hơn tốt hơn. Bảng này dùng thang điểm khác với bảng 864 bước phía trên.
+
+| Chính sách | Điểm 30 ngày | Thắng / Hòa / Thua so với v6 | Quyết định |
+| --- | ---: | ---: | --- |
+| Crown v6 đã ghim | 0.006662063594 | — | Đối chứng khớp cả 3 lần chạy 30 ngày |
+| 01 OccRelax6 | **0.006660181861** | 7 / 23 / 0 | Giữ làm ứng viên cho nhánh vật lý, chưa có điểm LB |
+| 02 Weather + CtrlY | 0.006663289546 | 0 / 27 / 3 | Loại mức cộng cố định 10 phút |
+| 03 Combined | — | — | Đã tạo notebook, chưa có kết quả |
+
+Đợt này giữ nguyên Crown v6 và các nhánh RL của nhóm. Bản 01 nới cận dưới thêm 3 K ở vùng được suy ra đã trống. Tòa 7 đóng góp 69,7% mức cải thiện. Cần kiểm tra mức độ khái quát trước khi thay chính sách mặc định.
+
+---
+
 ## Chi tiet tung Dot (Dien theo mau sau moi lan chay Kaggle)
 
 ### Wave 0: CPU Data Collection & Building Trend Profiling (`collect_and_profile.ipynb`)

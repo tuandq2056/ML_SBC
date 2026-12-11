@@ -1,0 +1,130 @@
+{
+  "schema": "crown-v7-ab-1",
+  "experiment": "2593c73d19bf53267dbc36f3167742b39bf740f258a3170d73860ea58a0c7dfb",
+  "crown_sha256": "6cbabdf4fe9e9974a250fdfea453430ffe923191c21f6038cc7e125681931fa0",
+  "tag": "weather",
+  "steps": 8640,
+  "winner": "nextgen_crown_v6",
+  "scores": {
+    "building_train_1/atlanta_2": {
+      "nextgen_crown_v6": 0.0026527038891587112,
+      "weather": 0.0026527038891587112
+    },
+    "building_train_1/denver_7": {
+      "nextgen_crown_v6": 0.001478254744382765,
+      "weather": 0.001478254744382765
+    },
+    "building_train_1/fairbanks_1": {
+      "nextgen_crown_v6": 0.04224089986872641,
+      "weather": 0.042257192484856675
+    },
+    "building_train_1/phoenix_5": {
+      "nextgen_crown_v6": 0.014103826837686871,
+      "weather": 0.014103826837686871
+    },
+    "building_train_1/singapore_8": {
+      "nextgen_crown_v6": 0.006142472982363685,
+      "weather": 0.006142472982363685
+    },
+    "building_train_2/atlanta_3": {
+      "nextgen_crown_v6": 0.002729255745148546,
+      "weather": 0.002729255745148546
+    },
+    "building_train_2/denver_8": {
+      "nextgen_crown_v6": 0.00355515246376441,
+      "weather": 0.00355515246376441
+    },
+    "building_train_2/fairbanks_2": {
+      "nextgen_crown_v6": 0.010067486752429718,
+      "weather": 0.010071786478649588
+    },
+    "building_train_2/phoenix_6": {
+      "nextgen_crown_v6": 0.007133451385040958,
+      "weather": 0.007133451385040958
+    },
+    "building_train_2/singapore_1": {
+      "nextgen_crown_v6": 0.0046466094370654475,
+      "weather": 0.0046466094370654475
+    },
+    "building_train_4/atlanta_5": {
+      "nextgen_crown_v6": 0.006228611501900564,
+      "weather": 0.006228611501900564
+    },
+    "building_train_4/denver_2": {
+      "nextgen_crown_v6": 0.004605267588621481,
+      "weather": 0.004605267588621481
+    },
+    "building_train_4/fairbanks_4": {
+      "nextgen_crown_v6": 0.0010481208513788765,
+      "weather": 0.0010481208513788765
+    },
+    "building_train_4/phoenix_8": {
+      "nextgen_crown_v6": 0.0011559622652982768,
+      "weather": 0.0011559622652982768
+    },
+    "building_train_4/singapore_3": {
+      "nextgen_crown_v6": 0.006508351158506305,
+      "weather": 0.006508351158506305
+    },
+    "building_train_5/atlanta_6": {
+      "nextgen_crown_v6": 0.0040517127369217,
+      "weather": 0.0040517127369217
+    },
+    "building_train_5/denver_3": {
+      "nextgen_crown_v6": 0.0033140425047804454,
+      "weather": 0.0033140425047804454
+    },
+    "building_train_5/fairbanks_5": {
+      "nextgen_crown_v6": 0.00132014303853783,
+      "weather": 0.00132014303853783
+    },
+    "building_train_5/phoenix_1": {
+      "nextgen_crown_v6": 0.0019155016952700627,
+      "weather": 0.0019155016952700627
+    },
+    "building_train_5/singapore_4": {
+      "nextgen_crown_v6": 0.005261892222318999,
+      "weather": 0.005261892222318999
+    },
+    "building_train_7/atlanta_8": {
+      "nextgen_crown_v6": 0.005758045605972695,
+      "weather": 0.005758045605972695
+    },
+    "building_train_7/denver_5": {
+      "nextgen_crown_v6": 0.004095105874768971,
+      "weather": 0.004095105874768971
+    },
+    "building_train_7/fairbanks_7": {
+      "nextgen_crown_v6": 0.007120354867250474,
+      "weather": 0.007120354867250474
+    },
+    "building_train_7/phoenix_3": {
+      "nextgen_crown_v6": 0.005303263032123205,
+      "weather": 0.005303263032123205
+    },
+    "building_train_7/singapore_6": {
+      "nextgen_crown_v6": 0.0053871482662802535,
+      "weather": 0.0053871482662802535
+    },
+    "building_train_8/atlanta_1": {
+      "nextgen_crown_v6": 0.0038986556750438064,
+      "weather": 0.0038986556750438064
+    },
+    "building_train_8/denver_6": {
+      "nextgen_crown_v6": 0.002960510898538747,
+      "weather": 0.002960510898538747
+    },
+    "building_train_8/fairbanks_8": {
+      "nextgen_crown_v6": 0.02052455963967077,
+      "weather": 0.020540745847800416
+    },
+    "building_train_8/phoenix_4": {
+      "nextgen_crown_v6": 0.009456057877393254,
+      "weather": 0.009456057877393254
+    },
+    "building_train_8/singapore_7": {
+      "nextgen_crown_v6": 0.005198486425096071,
+      "weather": 0.005198486425096071
+    }
+  }
+}
