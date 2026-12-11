@@ -1,0 +1,21 @@
+{
+  "case": "4_RL_v5_on_CrownV6",
+  "base_policy": "crown_v6",
+  "arch": "smdp_options_v5",
+  "zero_baseline": true,
+  "climate_balance": true,
+  "base_val": -9.69741,
+  "best_rl_val": -9.69741,
+  "latest_rl_val": -9.72353,
+  "rl_gain_vs_own_base": 0.0,
+  "gain_vs_crown_v4": 0.02521,
+  "best_iter": 0,
+  "W/L_vs_base": "0/0",
+  "worst_scen": 0.0,
+  "mean_pre_h": 0.0,
+  "mean_tank_K": 0.0,
+  "mean_rel_u": 0.0,
+  "mean_grd_u": 0.0,
+  "wall_s": 8465.9,
+  "weights_path": "/kaggle/working/ablation_cases/4_RL_v5_on_CrownV6/hierarchical_ppo_weights.json"
+}

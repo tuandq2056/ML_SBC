@@ -1,0 +1,14 @@
+Phase-Factored SMDP (smdp_options_v5 | Base=nextgen_crown_v6, params=1369) | device=cuda | split=building_fold(f1) | train=20 scens (1368s) | val=10 scens (2016s) | lr=0.0025 | zero_base=True | clim_bal=True | cosine_lr=True | cf_warm=True
+[Iter 00a | VAL BASE nextgen_crown_v6] val_mean_2016 = -9.6956 (415.3s)
+    building_train_2/atlanta_3    :  -4.2127
+    building_train_2/denver_8     :  -9.2056
+    building_train_2/fairbanks_2  : -27.6960
+    building_train_2/phoenix_6    : -15.4529
+    building_train_2/singapore_1  :  -8.6306
+    building_train_5/atlanta_6    :  -9.2046
+    building_train_5/denver_3     :  -6.7747
+    building_train_5/fairbanks_5  :  -2.8253
+    building_train_5/phoenix_1    :  -2.7731
+    building_train_5/singapore_4  : -10.1805
+[Iter 00b | TRAIN CONTROL-VARIATE CACHE] 20 train scens (mean=-10.0638) [283.9s]
+  Saved Base disk cache to /home/tuanlala/.gemini/antigravity/scratch/smart-buildings-2026/experiment_logs/local_crown_v6_smdp_v5_crn/base_cache_crn_crown_v6_f1_v2016_t1368.pkl.gz (112,769 bytes)

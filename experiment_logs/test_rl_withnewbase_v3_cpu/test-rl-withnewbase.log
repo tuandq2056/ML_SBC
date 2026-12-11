@@ -1,0 +1,284 @@
+[{"stream_name":"stderr","time":8.81228384,"data":"0.00s - Debugger warning: It seems that frozen modules are being used, which may\n"}
+,{"stream_name":"stderr","time":8.812368413,"data":"0.00s - make the debugger miss breakpoints. Please pass -Xfrozen_modules=off\n"}
+,{"stream_name":"stderr","time":8.812378993,"data":"0.00s - to python to disable frozen modules.\n"}
+,{"stream_name":"stderr","time":8.812383569,"data":"0.00s - Note: Debugging will proceed. Set PYDEVD_DISABLE_FILE_VALIDATION=1 to disable this validation.\n"}
+,{"stream_name":"stderr","time":9.705774154,"data":"0.00s - Debugger warning: It seems that frozen modules are being used, which may\n"}
+,{"stream_name":"stderr","time":9.705821734,"data":"0.00s - make the debugger miss breakpoints. Please pass -Xfrozen_modules=off\n"}
+,{"stream_name":"stderr","time":9.705828685,"data":"0.00s - to python to disable frozen modules.\n"}
+,{"stream_name":"stderr","time":9.705832357,"data":"0.00s - Note: Debugging will proceed. Set PYDEVD_DISABLE_FILE_VALIDATION=1 to disable this validation.\n"}
+,{"stream_name":"stdout","time":11.520906731,"data":"OK: Base/Transfer Ablation ready | DATA_ROOT=/kaggle/input/competitions/neurips-2026-smart-buildings | N_WORKERS=4\n"}
+,{"stream_name":"stdout","time":13.943780988,"data":"=== PART 1: LEAK MAP \u0026 MULTI-CASE ABLATION (10 scens, 70 jobs + 0 exact warm copies, 4 workers) ===\n"}
+,{"stream_name":"stdout","time":630.373747049,"data":"  [01/70] nextgen_crown_v4         | building_train_2/denver_8    | r= -9.2469 (607.5s, wall=10.3m)\n"}
+,{"stream_name":"stdout","time":633.412050083,"data":"  [02/70] nextgen_crown_v4         | building_train_2/atlanta_3   | r= -4.2119 (610.6s, wall=10.3m)\n"}
+,{"stream_name":"stdout","time":634.652235093,"data":"  [03/70] nextgen_crown_v4         | building_train_2/phoenix_6   | r=-15.4753 (611.8s, wall=10.3m)\n"}
+,{"stream_name":"stdout","time":636.077071591,"data":"  [04/70] nextgen_crown_v4         | building_train_2/fairbanks_2 | r=-27.7068 (613.2s, wall=10.4m)\n"}
+,{"stream_name":"stdout","time":1100.094742574,"data":"  [05/70] nextgen_crown_v4         | building_train_5/atlanta_6   | r= -9.2298 (466.6s, wall=18.1m)\n"}
+,{"stream_name":"stdout","time":1101.60069761,"data":"  [06/70] nextgen_crown_v4         | building_train_5/fairbanks_5 | r= -2.8370 (465.5s, wall=18.1m)\n"}
+,{"stream_name":"stdout","time":1102.48729939,"data":"  [07/70] nextgen_crown_v4         | building_train_5/denver_3    | r= -6.8576 (467.8s, wall=18.1m)\n"}
+,{"stream_name":"stdout","time":1228.672792028,"data":"  [08/70] nextgen_crown_v4         | building_train_2/singapore_1 | r= -8.6542 (598.3s, wall=20.2m)\n"}
+,{"stream_name":"stdout","time":1560.399512474,"data":"  [09/70] nextgen_crown_v4         | building_train_5/phoenix_1   | r= -2.8025 (460.3s, wall=25.8m)\n"}
+,{"stream_name":"stdout","time":1569.295677103,"data":"  [10/70] nextgen_crown_v4         | building_train_5/singapore_4 | r=-10.2047 (467.7s, wall=25.9m)\n"}
+,{"stream_name":"stdout","time":1706.6529258,"data":"  [11/70] v4_plus_occsense         | building_train_2/atlanta_3   | r= -4.2119 (604.1s, wall=28.2m)\n"}
+,{"stream_name":"stdout","time":1831.048411189,"data":"  [12/70] v4_plus_occsense         | building_train_2/denver_8    | r= -9.2230 (602.4s, wall=30.3m)\n"}
+,{"stream_name":"stdout","time":2189.111959361,"data":"  [13/70] v4_plus_occsense         | building_train_2/fairbanks_2 | r=-27.7068 (628.7s, wall=36.3m)\n"}
+,{"stream_name":"stdout","time":2199.440811537,"data":"  [14/70] v4_plus_occsense         | building_train_2/phoenix_6   | r=-15.4618 (630.1s, wall=36.4m)\n"}
+,{"stream_name":"stdout","time":2313.043854414,"data":"  [15/70] v4_plus_occsense         | building_train_5/atlanta_6   | r= -9.2041 (482.0s, wall=38.3m)\n"}
+,{"stream_name":"stdout","time":2325.227363011,"data":"  [16/70] v4_plus_occsense         | building_train_2/singapore_1 | r= -8.6353 (618.6s, wall=38.5m)\n"}
+,{"stream_name":"stdout","time":2638.378026037,"data":"  [17/70] v4_plus_occsense         | building_train_5/denver_3    | r= -6.8268 (449.2s, wall=43.7m)\n"}
+,{"stream_name":"stdout","time":2646.194447978,"data":"  [18/70] v4_plus_occsense         | building_train_5/fairbanks_5 | r= -2.8253 (446.7s, wall=43.9m)\n"}
+,{"stream_name":"stdout","time":2761.794626132,"data":"  [19/70] v4_plus_occsense         | building_train_5/phoenix_1   | r= -2.8014 (448.7s, wall=45.8m)\n"}
+,{"stream_name":"stdout","time":2771.4311356,"data":"  [20/70] v4_plus_occsense         | building_train_5/singapore_4 | r=-10.1805 (446.2s, wall=46.0m)\n"}
+,{"stream_name":"stdout","time":3210.670656681,"data":"  [21/70] v4_plus_mp2              | building_train_2/atlanta_3   | r= -4.2185 (572.3s, wall=53.3m)\n"}
+,{"stream_name":"stdout","time":3220.187313725,"data":"  [22/70] v4_plus_mp2              | building_train_2/denver_8    | r= -9.2464 (574.0s, wall=53.4m)\n"}
+,{"stream_name":"stdout","time":3338.384369327,"data":"  [23/70] v4_plus_mp2              | building_train_2/fairbanks_2 | r=-27.7070 (576.6s, wall=55.4m)\n"}
+,{"stream_name":"stdout","time":3347.444852588,"data":"  [24/70] v4_plus_mp2              | building_train_2/phoenix_6   | r=-15.4782 (576.0s, wall=55.6m)\n"}
+,{"stream_name":"stdout","time":3664.857341228,"data":"  [25/70] v4_plus_mp2              | building_train_5/atlanta_6   | r= -9.2484 (444.6s, wall=60.8m)\n"}
+,{"stream_name":"stdout","time":3782.485673935,"data":"  [26/70] v4_plus_mp2              | building_train_2/singapore_1 | r= -8.6629 (571.8s, wall=62.8m)\n"}
+,{"stream_name":"stdout","time":3785.874154621,"data":"  [27/70] v4_plus_mp2              | building_train_5/denver_3    | r= -6.8564 (447.5s, wall=62.9m)\n"}
+,{"stream_name":"stdout","time":3788.636415124,"data":"  [28/70] v4_plus_mp2              | building_train_5/fairbanks_5 | r= -2.8399 (441.2s, wall=62.9m)\n"}
+,{"stream_name":"stdout","time":4112.238754678,"data":"  [29/70] v4_plus_mp2              | building_train_5/phoenix_1   | r= -2.8018 (447.4s, wall=68.3m)\n"}
+,{"stream_name":"stdout","time":4227.013498934,"data":"  [30/70] v4_plus_mp2              | building_train_5/singapore_4 | r=-10.2126 (444.5s, wall=70.2m)\n"}
+,{"stream_name":"stdout","time":4359.862441312,"data":"  [31/70] v4_plus_modestep         | building_train_2/denver_8    | r= -9.2453 (571.2s, wall=72.4m)\n"}
+,{"stream_name":"stdout","time":4365.056312532,"data":"  [32/70] v4_plus_modestep         | building_train_2/atlanta_3   | r= -4.2030 (579.2s, wall=72.5m)\n"}
+,{"stream_name":"stdout","time":4685.057549394,"data":"  [33/70] v4_plus_modestep         | building_train_2/fairbanks_2 | r=-27.7095 (572.8s, wall=77.9m)\n"}
+,{"stream_name":"stdout","time":4801.34114398,"data":"  [34/70] v4_plus_modestep         | building_train_2/phoenix_6   | r=-15.4751 (574.3s, wall=79.8m)\n"}
+,{"stream_name":"stdout","time":4807.636976782,"data":"  [35/70] v4_plus_modestep         | building_train_5/atlanta_6   | r= -9.2213 (442.6s, wall=79.9m)\n"}
+,{"stream_name":"stdout","time":4935.417071772,"data":"  [36/70] v4_plus_modestep         | building_train_2/singapore_1 | r= -8.6551 (575.6s, wall=82.0m)\n"}
+,{"stream_name":"stdout","time":5130.719898685,"data":"  [37/70] v4_plus_modestep         | building_train_5/denver_3    | r= -6.8554 (445.7s, wall=85.3m)\n"}
+,{"stream_name":"stdout","time":5245.586026751,"data":"  [38/70] v4_plus_modestep         | building_train_5/fairbanks_5 | r= -2.8374 (444.2s, wall=87.2m)\n"}
+,{"stream_name":"stdout","time":5254.029258838,"data":"  [39/70] v4_plus_modestep         | building_train_5/phoenix_1   | r= -2.7972 (446.4s, wall=87.3m)\n"}
+,{"stream_name":"stdout","time":5382.95255525,"data":"  [40/70] v4_plus_modestep         | building_train_5/singapore_4 | r=-10.2046 (447.5s, wall=89.5m)\n"}
+,{"stream_name":"stdout","time":5705.353510177,"data":"  [41/70] nextgen_crown_v5         | building_train_2/atlanta_3   | r= -4.2119 (574.6s, wall=94.9m)\n"}
+,{"stream_name":"stdout","time":5826.187360666,"data":"  [42/70] nextgen_crown_v5         | building_train_2/denver_8    | r= -9.2305 (580.6s, wall=96.9m)\n"}
+,{"stream_name":"stdout","time":5834.69508727,"data":"  [43/70] nextgen_crown_v5         | building_train_2/fairbanks_2 | r=-27.6956 (580.7s, wall=97.0m)\n"}
+,{"stream_name":"stdout","time":5966.51166215,"data":"  [44/70] nextgen_crown_v5         | building_train_2/phoenix_6   | r=-15.4753 (583.6s, wall=99.2m)\n"}
+,{"stream_name":"stdout","time":6277.334111587,"data":"  [45/70] nextgen_crown_v5         | building_train_5/atlanta_6   | r= -9.2298 (451.1s, wall=104.4m)\n"}
+,{"stream_name":"stdout","time":6284.937792321,"data":"  [46/70] nextgen_crown_v5         | building_train_5/denver_3    | r= -6.8056 (450.2s, wall=104.5m)\n"}
+,{"stream_name":"stdout","time":6290.047599217,"data":"  [47/70] nextgen_crown_v5         | building_train_2/singapore_1 | r= -8.6542 (584.7s, wall=104.6m)\n"}
+,{"stream_name":"stdout","time":6416.446643701,"data":"  [48/70] nextgen_crown_v5         | building_train_5/fairbanks_5 | r= -2.8370 (449.9s, wall=106.7m)\n"}
+,{"stream_name":"stdout","time":6729.122062837,"data":"  [49/70] nextgen_crown_v5         | building_train_5/phoenix_1   | r= -2.7785 (451.8s, wall=111.9m)\n"}
+,{"stream_name":"stdout","time":6733.11996664,"data":"  [50/70] nextgen_crown_v5         | building_train_5/singapore_4 | r=-10.2047 (448.2s, wall=112.0m)\n"}
+,{"stream_name":"stdout","time":6872.541025475,"data":"  [51/70] nextgen_crown_v6         | building_train_2/atlanta_3   | r= -4.2119 (582.5s, wall=114.3m)\n"}
+,{"stream_name":"stdout","time":6995.17273527,"data":"  [52/70] nextgen_crown_v6         | building_train_2/denver_8    | r= -9.2086 (578.7s, wall=116.4m)\n"}
+,{"stream_name":"stdout","time":7317.692646478,"data":"  [53/70] nextgen_crown_v6         | building_train_2/fairbanks_2 | r=-27.6956 (588.6s, wall=121.7m)\n"}
+,{"stream_name":"stdout","time":7322.585470179,"data":"  [54/70] nextgen_crown_v6         | building_train_2/phoenix_6   | r=-15.4618 (589.5s, wall=121.8m)\n"}
+,{"stream_name":"stdout","time":7450.27229521,"data":"  [55/70] nextgen_crown_v6         | building_train_5/atlanta_6   | r= -9.2041 (455.1s, wall=123.9m)\n"}
+,{"stream_name":"stdout","time":7464.586799063,"data":"  [56/70] nextgen_crown_v6         | building_train_2/singapore_1 | r= -8.6353 (592.1s, wall=124.2m)\n"}
+,{"stream_name":"stdout","time":7774.386291611,"data":"  [57/70] nextgen_crown_v6         | building_train_5/denver_3    | r= -6.7748 (456.7s, wall=129.3m)\n"}
+,{"stream_name":"stdout","time":7775.394781132,"data":"  [58/70] nextgen_crown_v6         | building_train_5/fairbanks_5 | r= -2.8253 (452.8s, wall=129.4m)\n"}
+,{"stream_name":"stdout","time":7901.523689625,"data":"  [59/70] nextgen_crown_v6         | building_train_5/phoenix_1   | r= -2.7784 (451.2s, wall=131.5m)\n"}
+,{"stream_name":"stdout","time":7917.920700262,"data":"  [60/70] nextgen_crown_v6         | building_train_5/singapore_4 | r=-10.1805 (453.3s, wall=131.7m)\n"}
+,{"stream_name":"stdout","time":8358.841507389,"data":"  [61/70] crown_v6_full            | building_train_2/denver_8    | r= -9.2009 (583.4s, wall=139.1m)\n"}
+,{"stream_name":"stdout","time":8362.820158659,"data":"  [62/70] crown_v6_full            | building_train_2/atlanta_3   | r= -4.2147 (588.4s, wall=139.1m)\n"}
+,{"stream_name":"stdout","time":8486.110199999,"data":"  [63/70] crown_v6_full            | building_train_2/fairbanks_2 | r=-27.6948 (584.6s, wall=141.2m)\n"}
+,{"stream_name":"stdout","time":8501.349750098,"data":"  [64/70] crown_v6_full            | building_train_2/phoenix_6   | r=-15.4566 (583.4s, wall=141.5m)\n"}
+,{"stream_name":"stdout","time":8809.767446533,"data":"  [65/70] crown_v6_full            | building_train_5/atlanta_6   | r= -9.2140 (446.9s, wall=146.6m)\n"}
+,{"stream_name":"stdout","time":8936.209709991,"data":"  [66/70] crown_v6_full            | building_train_5/denver_3    | r= -6.7734 (450.1s, wall=148.7m)\n"}
+,{"stream_name":"stdout","time":8936.727302604,"data":"  [67/70] crown_v6_full            | building_train_2/singapore_1 | r= -8.6455 (577.9s, wall=148.7m)\n"}
+,{"stream_name":"stdout","time":8948.999668672,"data":"  [68/70] crown_v6_full            | building_train_5/fairbanks_5 | r= -2.8305 (447.6s, wall=148.9m)\n"}
+,{"stream_name":"stdout","time":9141.707685653,"data":"  [69/70] crown_v6_full            | building_train_5/phoenix_1   | r= -2.7706 (332.0s, wall=152.1m)\n"}
+,{"stream_name":"stdout","time":9212.93415943,"data":"  [70/70] crown_v6_full            | building_train_5/singapore_4 | r=-10.1896 (276.7s, wall=153.3m)\n"}
+,{"stream_name":"stdout","time":9213.208569089,"data":"\n"}
+,{"stream_name":"stdout","time":9213.208609494,"data":"=========================================================================================================\n"}
+,{"stream_name":"stdout","time":9213.208616195,"data":"[BANG 1] TONG HOP DOI CHUNG VS NEXTGEN CROWN V4 (10 SCENS, 2016 STEPS)\n"}
+,{"stream_name":"stdout","time":9213.208621342,"data":"  * Clim5_Bal_Mean = Trung binh can bang 20%/khi hau\n"}
+,{"stream_name":"stdout","time":9213.208625008,"data":"=========================================================================================================\n"}
+,{"stream_name":"stdout","time":9213.208628427,"data":"       candidate  Mean_10s  gain_vs_v4  Clim5_Bal_Mean  gain_Clim5_LB W/L  worst_scen      cmf      eng      crb\n"}
+,{"stream_name":"stdout","time":9213.208632026,"data":"nextgen_crown_v4  -9.72266     0.00000        -9.72266        0.00000 0/0     0.00000 -0.41717 26.89507 20.46671\n"}
+,{"stream_name":"stdout","time":9213.208635256,"data":"v4_plus_occsense  -9.70769     0.01497        -9.70769        0.01497 8/0     0.00000 -0.41781 26.84462 20.44041\n"}
+,{"stream_name":"stdout","time":9213.20863847,"data":"     v4_plus_mp2  -9.72721    -0.00455        -9.72721       -0.00455 3/7    -0.01856 -0.41865 26.91048 20.46962\n"}
+,{"stream_name":"stdout","time":9213.208641706,"data":"v4_plus_modestep  -9.72040     0.00226        -9.72040        0.00226 7/3    -0.00271 -0.41262 26.89608 20.46806\n"}
+,{"stream_name":"stdout","time":9213.208644883,"data":"nextgen_crown_v5  -9.71230     0.01036        -9.71230        0.01036 4/0     0.00000 -0.39726 26.89716 20.47257\n"}
+,{"stream_name":"stdout","time":9213.208648139,"data":"nextgen_crown_v6  -9.69763     0.02503        -9.69763        0.02503 9/0     0.00000 -0.39752 26.84867 20.44693\n"}
+,{"stream_name":"stdout","time":9213.2086513,"data":"   crown_v6_full  -9.69906     0.02360        -9.69906        0.02360 9/1    -0.00281 -0.39400 26.86418 20.44912\n"}
+,{"stream_name":"stdout","time":9213.208654498,"data":"\n"}
+,{"stream_name":"stdout","time":9213.20865767,"data":"--- CHENH LECH TUNG KICH BAN SO VOI CROWN V4 (total_r) ---\n"}
+,{"stream_name":"stdout","time":9213.208660847,"data":"cand                          crown_v4_base  nextgen_crown_v4  v4_plus_occsense  v4_plus_mp2  v4_plus_modestep  nextgen_crown_v5  nextgen_crown_v6  crown_v6_full\n"}
+,{"stream_name":"stdout","time":9213.208664195,"data":"scenario                                                                                                                                                         \n"}
+,{"stream_name":"stdout","time":9213.208667455,"data":"building_train_2/atlanta_3          -4.2119               0.0            0.0000      -0.0066            0.0089            0.0000            0.0000        -0.0028\n"}
+,{"stream_name":"stdout","time":9213.208684765,"data":"building_train_2/denver_8           -9.2469               0.0            0.0238       0.0005            0.0015            0.0164            0.0382         0.0460\n"}
+,{"stream_name":"stdout","time":9213.208689097,"data":"building_train_2/fairbanks_2       -27.7068               0.0            0.0000      -0.0002           -0.0027            0.0112            0.0112         0.0120\n"}
+,{"stream_name":"stdout","time":9213.208691933,"data":"building_train_2/phoenix_6         -15.4753               0.0            0.0134      -0.0029            0.0001            0.0000            0.0134         0.0186\n"}
+,{"stream_name":"stdout","time":9213.208694674,"data":"building_train_2/singapore_1        -8.6542               0.0            0.0189      -0.0087           -0.0010            0.0000            0.0189         0.0087\n"}
+,{"stream_name":"stdout","time":9213.208697659,"data":"building_train_5/atlanta_6          -9.2298               0.0            0.0257      -0.0186            0.0085            0.0000            0.0257         0.0158\n"}
+,{"stream_name":"stdout","time":9213.208700399,"data":"building_train_5/denver_3           -6.8576               0.0            0.0307       0.0012            0.0022            0.0519            0.0828         0.0842\n"}
+,{"stream_name":"stdout","time":9213.208703128,"data":"building_train_5/fairbanks_5        -2.8370               0.0            0.0117      -0.0029           -0.0004            0.0000            0.0117         0.0065\n"}
+,{"stream_name":"stdout","time":9213.208705865,"data":"building_train_5/phoenix_1          -2.8025               0.0            0.0011       0.0007            0.0053            0.0241            0.0241         0.0319\n"}
+,{"stream_name":"stdout","time":9213.208708579,"data":"building_train_5/singapore_4       -10.2047               0.0            0.0242      -0.0079            0.0001            0.0000            0.0242         0.0151\n"}
+,{"stream_name":"stdout","time":9213.208711362,"data":"\n"}
+,{"stream_name":"stdout","time":9213.208716719,"data":"=========================================================================================================\n"}
+,{"stream_name":"stdout","time":9213.208719477,"data":"[BANG 2] BAN DO LO RO CUA NEXTGEN CROWN V4 THEO 8 PHA TRONG NGAY (10 scens, Tong = -97.2266)\n"}
+,{"stream_name":"stdout","time":9213.20872249,"data":"=========================================================================================================\n"}
+,{"stream_name":"stdout","time":9213.208725297,"data":"                       steps   r_sum  loss_%  cmf_sum  eng_sum  crb_sum   gas_kW  chill_kW  fan_kW  ahu_on_pct\n"}
+,{"stream_name":"stdout","time":9213.208728174,"data":"phase                                                                                                         \n"}
+,{"stream_name":"stdout","time":9213.208730923,"data":"1_wknd_unocc          5760.0  -0.096   0.099    0.000    0.345    0.134    0.023     0.038   0.018       1.019\n"}
+,{"stream_name":"stdout","time":9213.208733606,"data":"2_wkday_night         4200.0  -0.043   0.044    0.000    0.058    0.155    0.081     0.000   0.000       0.000\n"}
+,{"stream_name":"stdout","time":9213.208736595,"data":"3_predawn_02_05       1800.0  -2.198   2.260    0.000    3.188    7.800    9.422     0.000   0.112       1.296\n"}
+,{"stream_name":"stdout","time":9213.208739389,"data":"4_soon_05_06           600.0 -11.789  12.125   -1.235   21.716   33.526  112.872    12.419   3.540      81.519\n"}
+,{"stream_name":"stdout","time":9213.208742779,"data":"5_occ_morn_06_12_18c  3408.0 -44.894  46.175   -2.433  116.754  100.419   51.043    20.010   3.260      99.563\n"}
+,{"stream_name":"stdout","time":9213.208745652,"data":"6_occ_peak_12_18_20c  3456.0 -31.893  32.803   -0.037  108.510   50.844   17.402    22.320   2.918      98.961\n"}
+,{"stream_name":"stdout","time":9213.208751585,"data":"7_occ_eod_18_19        576.0  -4.828   4.965   -0.001   15.849    8.287   19.527    18.547   3.072      99.458\n"}
+,{"stream_name":"stdout","time":9213.20875432,"data":"8_empty_workday        360.0  -1.486   1.529   -0.466    2.531    3.503   90.588    20.928   3.901      80.606\n"}
+,{"stream_name":"stdout","time":9213.208757123,"data":"\n"}
+,{"stream_name":"stdout","time":9213.208759596,"data":"--- CHENH LECH DIEM THEO PHA (TOT HON / KEM HON O DAU SO VOI CROWN V4?) ---\n"}
+,{"stream_name":"stdout","time":9213.208762354,"data":"cand                  v4_plus_occsense  v4_plus_mp2  v4_plus_modestep  nextgen_crown_v5  nextgen_crown_v6  crown_v6_full\n"}
+,{"stream_name":"stdout","time":9213.208765155,"data":"phase                                                                                                                   \n"}
+,{"stream_name":"stdout","time":9213.208767762,"data":"1_wknd_unocc                   -0.0011      -0.0001           -0.0000            0.0000           -0.0011        -0.0018\n"}
+,{"stream_name":"stdout","time":9213.208770661,"data":"2_wkday_night                   0.0000       0.0000            0.0000            0.0000            0.0000         0.0000\n"}
+,{"stream_name":"stdout","time":9213.20877333,"data":"3_predawn_02_05                -0.0000      -0.0000           -0.0000           -0.0080           -0.0080         0.0036\n"}
+,{"stream_name":"stdout","time":9213.208775995,"data":"4_soon_05_06                   -0.0138      -0.0040           -0.0000            0.0679            0.0542         0.0640\n"}
+,{"stream_name":"stdout","time":9213.208778594,"data":"5_occ_morn_06_12_18c           -0.0363      -0.0202            0.0211            0.0286           -0.0069        -0.0259\n"}
+,{"stream_name":"stdout","time":9213.208781454,"data":"6_occ_peak_12_18_20c            0.1444      -0.0134            0.0011            0.0026            0.1464         0.1336\n"}
+,{"stream_name":"stdout","time":9213.208784052,"data":"7_occ_eod_18_19                 0.0610      -0.0048           -0.0005           -0.0012            0.0588         0.0571\n"}
+,{"stream_name":"stdout","time":9213.208786831,"data":"8_empty_workday                -0.0045      -0.0030            0.0011            0.0136            0.0069         0.0054\n"}
+,{"stream_name":"stdout","time":9213.440257703,"data":"\n"}
+,{"stream_name":"stdout","time":9213.440294259,"data":"=== UNIFIED CROWN V6 (OCC SENSE) + CROWN V5 (H1b) + CROWN V4 + SMDP OPTIONS V4 SNAPSHOT AUDIT (5 climates, rollout=1440 steps, workers=4) ===\n"}
+,{"stream_name":"stdout","time":9906.406763064,"data":"  [1/5] SMDP+crown_v6 snapshot done: building_train_7/phoenix_3 (7 windows, 692.9s)\n"}
+,{"stream_name":"stdout","time":10255.815055245,"data":"  [2/5] SMDP+crown_v6 snapshot done: building_train_1/atlanta_2 (7 windows, 1042.4s)\n"}
+,{"stream_name":"stdout","time":10579.483070648,"data":"  [3/5] SMDP+crown_v6 snapshot done: building_train_4/denver_2 (7 windows, 1366.0s)\n"}
+,{"stream_name":"stdout","time":10802.066790894,"data":"  [4/5] SMDP+crown_v6 snapshot done: building_train_2/fairbanks_2 (7 windows, 1588.6s)\n"}
+,{"stream_name":"stdout","time":11011.229787488,"data":"  [5/5] SMDP+crown_v6 snapshot done: building_train_5/singapore_4 (7 windows, 1797.8s)\n"}
+,{"stream_name":"stdout","time":11011.415837253,"data":"\n"}
+,{"stream_name":"stdout","time":11011.415876485,"data":"Saved: /kaggle/working/smdp_v6_snapshot_oracle.csv (245 rows) | max |clone_crown_v6_base - uninterrupted| = 0.00054314\n"}
+,{"stream_name":"stdout","time":11011.415882733,"data":"\n"}
+,{"stream_name":"stdout","time":11011.415887445,"data":"============================================================================================================\n"}
+,{"stream_name":"stdout","time":11011.415909429,"data":"[BANG S1A] CROWN V6 (THERMAL OCC SENSING) VS CROWN V5 TAI CUA SO BUOI CHIEU (\u003e 0 LA CROWN V6 THANG)\n"}
+,{"stream_name":"stdout","time":11011.415913139,"data":"============================================================================================================\n"}
+,{"stream_name":"stdout","time":11011.415915873,"data":"             position                     scenario  horizon_m  v6_released_steps  v6_minus_v5_tot  v6_minus_v5_cmf  v6_minus_v5_eng\n"}
+,{"stream_name":"stdout","time":11011.415918602,"data":"          O2_OCC_PEAK   building_train_7/phoenix_3        315                  3          0.00059         -0.00000         -0.00240\n"}
+,{"stream_name":"stdout","time":11011.415921263,"data":"         O3_EOD_COAST   building_train_7/phoenix_3        120                  0         -0.00000         -0.00000         -0.00000\n"}
+,{"stream_name":"stdout","time":11011.415924121,"data":"V6_OCC_AFTERNOON_1530   building_train_7/phoenix_3        210                 45          0.01085         -0.00000         -0.04429\n"}
+,{"stream_name":"stdout","time":11011.415926972,"data":"          O2_OCC_PEAK   building_train_1/atlanta_2        315                222          0.00330         -0.00000         -0.01327\n"}
+,{"stream_name":"stdout","time":11011.415929617,"data":"         O3_EOD_COAST   building_train_1/atlanta_2        120                117          0.00078         -0.00000         -0.00320\n"}
+,{"stream_name":"stdout","time":11011.415932372,"data":"V6_OCC_AFTERNOON_1530   building_train_1/atlanta_2        210                361          0.00421         -0.00000         -0.01707\n"}
+,{"stream_name":"stdout","time":11011.415935081,"data":"          O2_OCC_PEAK    building_train_4/denver_2        315                528          0.00253         -0.00001         -0.01015\n"}
+,{"stream_name":"stdout","time":11011.415937701,"data":"         O3_EOD_COAST    building_train_4/denver_2        120                 96          0.00112         -0.00000         -0.00217\n"}
+,{"stream_name":"stdout","time":11011.415940587,"data":"V6_OCC_AFTERNOON_1530    building_train_4/denver_2        210                819          0.00432         -0.00000         -0.01738\n"}
+,{"stream_name":"stdout","time":11011.415943317,"data":"          O2_OCC_PEAK building_train_2/fairbanks_2        315                  0         -0.00000         -0.00000         -0.00000\n"}
+,{"stream_name":"stdout","time":11011.415946106,"data":"         O3_EOD_COAST building_train_2/fairbanks_2        120                  0         -0.00000         -0.00000         -0.00000\n"}
+,{"stream_name":"stdout","time":11011.415950238,"data":"V6_OCC_AFTERNOON_1530 building_train_2/fairbanks_2        210                  0         -0.00000         -0.00000         -0.00000\n"}
+,{"stream_name":"stdout","time":11011.415952953,"data":"          O2_OCC_PEAK building_train_5/singapore_4        315                130          0.00754         -0.00000         -0.03052\n"}
+,{"stream_name":"stdout","time":11011.415955618,"data":"         O3_EOD_COAST building_train_5/singapore_4        120                  0         -0.00000         -0.00000         -0.00000\n"}
+,{"stream_name":"stdout","time":11011.415958335,"data":"V6_OCC_AFTERNOON_1530 building_train_5/singapore_4        210                245          0.01238         -0.00000         -0.05045\n"}
+,{"stream_name":"stdout","time":11011.415961436,"data":"\n"}
+,{"stream_name":"stdout","time":11011.415964177,"data":"============================================================================================================\n"}
+,{"stream_name":"stdout","time":11011.415966891,"data":"[BANG S1B] CROWN_V6 VS CROWN V4 HEAD-TO-HEAD (\u003e 0 LA CROWN_V6 THANG)\n"}
+,{"stream_name":"stdout","time":11011.415969561,"data":"============================================================================================================\n"}
+,{"stream_name":"stdout","time":11011.415975397,"data":"             position                     scenario  horizon_m  v6_minus_v4_tot  v6_minus_v4_cmf  v6_minus_v4_eng\n"}
+,{"stream_name":"stdout","time":11011.415978146,"data":"      O1_PRECOND_DAY1   building_train_7/phoenix_3        510         -0.00000         -0.00000         -0.00000\n"}
+,{"stream_name":"stdout","time":11011.415980792,"data":"       O1_PRECOND_LRN   building_train_7/phoenix_3        510         -0.00000         -0.00000         -0.00000\n"}
+,{"stream_name":"stdout","time":11011.41598421,"data":"      V5_MORNING_0500   building_train_7/phoenix_3        240         -0.00000         -0.00000         -0.00000\n"}
+,{"stream_name":"stdout","time":11011.415988161,"data":"V6_OCC_AFTERNOON_1530   building_train_7/phoenix_3        210          0.01085         -0.00000         -0.04429\n"}
+,{"stream_name":"stdout","time":11011.415992081,"data":"      O1_PRECOND_DAY1   building_train_1/atlanta_2        510         -0.00000         -0.00000         -0.00000\n"}
+,{"stream_name":"stdout","time":11011.415995768,"data":"       O1_PRECOND_LRN   building_train_1/atlanta_2        510         -0.00000         -0.00000         -0.00000\n"}
+,{"stream_name":"stdout","time":11011.415999702,"data":"      V5_MORNING_0500   building_train_1/atlanta_2        240         -0.00000         -0.00000         -0.00000\n"}
+,{"stream_name":"stdout","time":11011.416003917,"data":"V6_OCC_AFTERNOON_1530   building_train_1/atlanta_2        210          0.00421         -0.00000         -0.01707\n"}
+,{"stream_name":"stdout","time":11011.41600829,"data":"      O1_PRECOND_DAY1    building_train_4/denver_2        510          0.01420          0.02427         -0.00098\n"}
+,{"stream_name":"stdout","time":11011.416012205,"data":"       O1_PRECOND_LRN    building_train_4/denver_2        510          0.01425          0.02958          0.00503\n"}
+,{"stream_name":"stdout","time":11011.416016512,"data":"      V5_MORNING_0500    building_train_4/denver_2        240          0.01413          0.02430         -0.00101\n"}
+,{"stream_name":"stdout","time":11011.416020723,"data":"V6_OCC_AFTERNOON_1530    building_train_4/denver_2        210          0.00432         -0.00000         -0.01738\n"}
+,{"stream_name":"stdout","time":11011.416024789,"data":"      O1_PRECOND_DAY1 building_train_2/fairbanks_2        510          0.00121          0.00142         -0.00071\n"}
+,{"stream_name":"stdout","time":11011.416028826,"data":"       O1_PRECOND_LRN building_train_2/fairbanks_2        510          0.00255          0.00477          0.00040\n"}
+,{"stream_name":"stdout","time":11011.416032914,"data":"      V5_MORNING_0500 building_train_2/fairbanks_2        240          0.00125          0.00170         -0.00026\n"}
+,{"stream_name":"stdout","time":11011.416037212,"data":"V6_OCC_AFTERNOON_1530 building_train_2/fairbanks_2        210         -0.00000         -0.00000         -0.00000\n"}
+,{"stream_name":"stdout","time":11011.416041446,"data":"      O1_PRECOND_DAY1 building_train_5/singapore_4        510         -0.00000         -0.00000         -0.00000\n"}
+,{"stream_name":"stdout","time":11011.416045536,"data":"       O1_PRECOND_LRN building_train_5/singapore_4        510         -0.00000         -0.00000         -0.00000\n"}
+,{"stream_name":"stdout","time":11011.416049839,"data":"      V5_MORNING_0500 building_train_5/singapore_4        240         -0.00000         -0.00000         -0.00000\n"}
+,{"stream_name":"stdout","time":11011.41605377,"data":"V6_OCC_AFTERNOON_1530 building_train_5/singapore_4        210          0.01238         -0.00000         -0.05045\n"}
+,{"stream_name":"stdout","time":11011.416058032,"data":"\n"}
+,{"stream_name":"stdout","time":11011.416061656,"data":"============================================================================================================\n"}
+,{"stream_name":"stdout","time":11011.416070044,"data":"[BANG S2] TRUNG BINH QUA 5 KHI HAU THEO TUNG SMDP OPTION x ARM SO VOI CROWN_V6 (d_tot = d_win + d_debt)\n"}
+,{"stream_name":"stdout","time":11011.416074392,"data":"  * Chu y: O1 co d_win \u003e 0 nhung d_debt \u003c 0 -\u003e bay 'No Nhiet Lien Option' da duoc loai bo!\n"}
+,{"stream_name":"stdout","time":11011.416078801,"data":"============================================================================================================\n"}
+,{"stream_name":"stdout","time":11011.416083421,"data":"             position                 arm    d_tot    d_win   d_debt    d_cmf    d_eng    d_crb\n"}
+,{"stream_name":"stdout","time":11011.416087751,"data":"      O1_PRECOND_DAY1 02_v4_no_h1b_no_occ -0.00308 -0.00293 -0.00016 -0.00514  0.00034 -0.00033\n"}
+,{"stream_name":"stdout","time":11011.416092034,"data":"      O1_PRECOND_DAY1       o1_pre_+0.25h -0.04052 -0.04187  0.00136 -0.06721 -0.00008  0.00104\n"}
+,{"stream_name":"stdout","time":11011.416095873,"data":"      O1_PRECOND_DAY1       o1_pre_+0.50h -0.05240 -0.05766  0.00526 -0.07718  0.00797  0.02247\n"}
+,{"stream_name":"stdout","time":11011.416100137,"data":"      O1_PRECOND_DAY1       o1_pre_+0.85h  0.00654 -0.01215  0.01869  0.04570  0.02989  0.07449\n"}
+,{"stream_name":"stdout","time":11011.416104781,"data":"      O1_PRECOND_DAY1       o1_pre_-0.20h -0.02140 -0.00968 -0.01172 -0.05251 -0.01793 -0.03260\n"}
+,{"stream_name":"stdout","time":11011.416108973,"data":"      O1_PRECOND_DAY1       o1_pre_-0.35h -0.01741  0.00218 -0.01959 -0.06392 -0.03503 -0.06971\n"}
+,{"stream_name":"stdout","time":11011.41611305,"data":"       O1_PRECOND_LRN 02_v4_no_h1b_no_occ -0.00336 -0.00327 -0.00009 -0.00687 -0.00109 -0.00273\n"}
+,{"stream_name":"stdout","time":11011.416117015,"data":"       O1_PRECOND_LRN       o1_pre_+0.25h  0.00022 -0.00587  0.00609  0.00906  0.00735  0.01873\n"}
+,{"stream_name":"stdout","time":11011.416121034,"data":"       O1_PRECOND_LRN       o1_pre_+0.50h -0.00253 -0.01224  0.00971  0.01365  0.01511  0.03849\n"}
+,{"stream_name":"stdout","time":11011.416124941,"data":"       O1_PRECOND_LRN       o1_pre_+0.85h -0.00638 -0.02097  0.01459  0.01968  0.02511  0.06582\n"}
+,{"stream_name":"stdout","time":11011.416129051,"data":"       O1_PRECOND_LRN       o1_pre_-0.20h  0.00163  0.01169 -0.01005 -0.01304 -0.01611 -0.03119\n"}
+,{"stream_name":"stdout","time":11011.416132849,"data":"       O1_PRECOND_LRN       o1_pre_-0.35h  0.00329  0.02038 -0.01709 -0.02201 -0.02825 -0.05422\n"}
+,{"stream_name":"stdout","time":11011.416136386,"data":"          O2_OCC_MORN       o2_relax_0.35  0.00098  0.00098  0.00000 -0.00012 -0.00344 -0.00181\n"}
+,{"stream_name":"stdout","time":11011.416140306,"data":"          O2_OCC_MORN       o2_relax_0.70  0.00143  0.00143  0.00000 -0.00046 -0.00535 -0.00317\n"}
+,{"stream_name":"stdout","time":11011.416143742,"data":"          O2_OCC_MORN       o2_relax_1.00  0.00123  0.00123  0.00000 -0.00109 -0.00543 -0.00399\n"}
+,{"stream_name":"stdout","time":11011.416147236,"data":"          O2_OCC_MORN        o2_tank_+10K -0.01345 -0.01345  0.00000  0.00010  0.00777  0.05979\n"}
+,{"stream_name":"stdout","time":11011.41615112,"data":"          O2_OCC_MORN         o2_tank_+5K -0.00424 -0.00424  0.00000  0.00009 -0.00045  0.02192\n"}
+,{"stream_name":"stdout","time":11011.416155273,"data":"          O2_OCC_MORN         o2_tank_-3K -0.00041 -0.00041  0.00000 -0.00000  0.00166  0.00041\n"}
+,{"stream_name":"stdout","time":11011.416158969,"data":"          O2_OCC_MORN         o2_tank_-6K -0.00073 -0.00073  0.00000 -0.00031  0.00269  0.00004\n"}
+,{"stream_name":"stdout","time":11011.416162696,"data":"          O2_OCC_PEAK   01_v5_no_occsense -0.00279 -0.00279  0.00000  0.00000  0.01127  0.00269\n"}
+,{"stream_name":"stdout","time":11011.416171946,"data":"          O2_OCC_PEAK      03_v6_occ_min6  0.00098  0.00098  0.00000  0.00000 -0.00398 -0.00093\n"}
+,{"stream_name":"stdout","time":11011.416176043,"data":"          O2_OCC_PEAK       o2_relax_0.35  0.00074  0.00074  0.00000 -0.00037 -0.00373 -0.00111\n"}
+,{"stream_name":"stdout","time":11011.416180637,"data":"          O2_OCC_PEAK       o2_relax_0.70 -0.00103 -0.00103  0.00000 -0.00227 -0.00113 -0.00053\n"}
+,{"stream_name":"stdout","time":11011.416184137,"data":"          O2_OCC_PEAK       o2_relax_1.00 -0.00503 -0.00503  0.00000 -0.00705  0.00352  0.00048\n"}
+,{"stream_name":"stdout","time":11011.41618822,"data":"          O2_OCC_PEAK        o2_tank_+10K -0.01119 -0.01119  0.00000  0.00023  0.01022  0.04643\n"}
+,{"stream_name":"stdout","time":11011.416193077,"data":"          O2_OCC_PEAK         o2_tank_+5K -0.00546 -0.00546  0.00000  0.00008  0.00447  0.02309\n"}
+,{"stream_name":"stdout","time":11011.416197264,"data":"          O2_OCC_PEAK         o2_tank_-3K  0.00000  0.00000  0.00000  0.00000  0.00000  0.00000\n"}
+,{"stream_name":"stdout","time":11011.416200608,"data":"          O2_OCC_PEAK         o2_tank_-6K  0.00000  0.00000  0.00000  0.00000  0.00000  0.00000\n"}
+,{"stream_name":"stdout","time":11011.416204052,"data":"         O3_EOD_COAST   01_v5_no_occsense -0.00038 -0.00038  0.00000  0.00000  0.00107  0.00083\n"}
+,{"stream_name":"stdout","time":11011.416207516,"data":"         O3_EOD_COAST      03_v6_occ_min6  0.00000  0.00000  0.00000  0.00000  0.00000  0.00000\n"}
+,{"stream_name":"stdout","time":11011.416211433,"data":"         O3_EOD_COAST      o3_coast+relax -0.00011 -0.00011  0.00000 -0.00055 -0.00081 -0.00028\n"}
+,{"stream_name":"stdout","time":11011.416215283,"data":"         O3_EOD_COAST        o3_coast_-6K  0.00000  0.00000  0.00000  0.00000  0.00000  0.00000\n"}
+,{"stream_name":"stdout","time":11011.416218946,"data":"         O3_EOD_COAST       o3_relax_0.60  0.00025  0.00025  0.00000 -0.00021 -0.00143 -0.00048\n"}
+,{"stream_name":"stdout","time":11011.416222683,"data":"      V5_MORNING_0500 02_v4_no_h1b_no_occ -0.00308 -0.00185 -0.00123 -0.00520  0.00025 -0.00047\n"}
+,{"stream_name":"stdout","time":11011.416226322,"data":"      V5_MORNING_0500      morn_tank_+10K -0.00083 -0.00878  0.00795  0.00002  0.00041  0.00381\n"}
+,{"stream_name":"stdout","time":11011.416230121,"data":"      V5_MORNING_0500       morn_tank_+6K -0.00018 -0.00489  0.00471  0.00034 -0.00032  0.00224\n"}
+,{"stream_name":"stdout","time":11011.41623389,"data":"V6_OCC_AFTERNOON_1530   01_v5_no_occsense -0.00635 -0.00635  0.00000  0.00000  0.02584  0.00593\n"}
+,{"stream_name":"stdout","time":11011.41623741,"data":"V6_OCC_AFTERNOON_1530 02_v4_no_h1b_no_occ -0.00635 -0.00635  0.00000  0.00000  0.02584  0.00593\n"}
+,{"stream_name":"stdout","time":11011.416241112,"data":"V6_OCC_AFTERNOON_1530      03_v6_occ_min6  0.00070  0.00070  0.00000  0.00000 -0.00283 -0.00067\n"}
+,{"stream_name":"stdout","time":11011.41624478,"data":"V6_OCC_AFTERNOON_1530       o2_relax_0.35  0.00045  0.00045  0.00000 -0.00020 -0.00219 -0.00068\n"}
+,{"stream_name":"stdout","time":11011.416248271,"data":"V6_OCC_AFTERNOON_1530       o2_relax_0.70 -0.00360 -0.00360  0.00000 -0.00287  0.00801  0.00138\n"}
+,{"stream_name":"stdout","time":11011.416251972,"data":"V6_OCC_AFTERNOON_1530       o2_relax_1.00 -0.00607 -0.00607  0.00000 -0.00626  0.00954  0.00204\n"}
+,{"stream_name":"stdout","time":11011.416255815,"data":"\n"}
+,{"stream_name":"stdout","time":11011.41625965,"data":"============================================================================================================\n"}
+,{"stream_name":"stdout","time":11011.416269677,"data":"[BANG S3] ORACLE SMDP ARM MANH NHAT TAI TUNG CUA SO x KICH BAN TREN NEN CROWN_V6\n"}
+,{"stream_name":"stdout","time":11011.416278585,"data":"============================================================================================================\n"}
+,{"stream_name":"stdout","time":11011.416282356,"data":"             position                     scenario  horizon_m           arm    d_tot    d_win   d_debt    d_cmf    d_eng\n"}
+,{"stream_name":"stdout","time":11011.416286525,"data":"      O1_PRECOND_DAY1   building_train_1/atlanta_2        510 o1_pre_+0.25h  0.00000  0.00000  0.00000  0.00000  0.00000\n"}
+,{"stream_name":"stdout","time":11011.416290326,"data":"      O1_PRECOND_DAY1 building_train_2/fairbanks_2        510 o1_pre_+0.85h  0.03272 -0.06074  0.09346  0.22849  0.14944\n"}
+,{"stream_name":"stdout","time":11011.416293955,"data":"      O1_PRECOND_DAY1    building_train_4/denver_2        510 o1_pre_-0.35h  0.01252  0.04362 -0.03110 -0.05616 -0.07377\n"}
+,{"stream_name":"stdout","time":11011.416297701,"data":"      O1_PRECOND_DAY1 building_train_5/singapore_4        510 o1_pre_+0.25h  0.00000  0.00000  0.00000  0.00000  0.00000\n"}
+,{"stream_name":"stdout","time":11011.416301416,"data":"      O1_PRECOND_DAY1   building_train_7/phoenix_3        510 o1_pre_+0.25h  0.00000  0.00000  0.00000  0.00000  0.00000\n"}
+,{"stream_name":"stdout","time":11011.41630527,"data":"       O1_PRECOND_LRN   building_train_1/atlanta_2        510 o1_pre_-0.35h  0.00430  0.00431 -0.00002  0.00646 -0.00171\n"}
+,{"stream_name":"stdout","time":11011.416309164,"data":"       O1_PRECOND_LRN building_train_2/fairbanks_2        510 o1_pre_-0.35h  0.00119  0.06993 -0.06874 -0.09198 -0.08459\n"}
+,{"stream_name":"stdout","time":11011.41631322,"data":"       O1_PRECOND_LRN    building_train_4/denver_2        510 o1_pre_-0.35h  0.01996  0.03067 -0.01071  0.00124 -0.02815\n"}
+,{"stream_name":"stdout","time":11011.4163171,"data":"       O1_PRECOND_LRN building_train_5/singapore_4        510 o1_pre_+0.25h  0.00000  0.00000  0.00000  0.00000  0.00000\n"}
+,{"stream_name":"stdout","time":11011.416321668,"data":"       O1_PRECOND_LRN   building_train_7/phoenix_3        510 o1_pre_-0.20h  0.00296  0.00390 -0.00094  0.00274 -0.00542\n"}
+,{"stream_name":"stdout","time":11011.416347688,"data":"          O2_OCC_MORN   building_train_1/atlanta_2        270 o2_relax_0.70  0.00021  0.00021  0.00000 -0.00068 -0.00250\n"}
+,{"stream_name":"stdout","time":11011.416351628,"data":"          O2_OCC_MORN building_train_2/fairbanks_2        270 o2_relax_0.35  0.00000  0.00000  0.00000  0.00000 -0.00000\n"}
+,{"stream_name":"stdout","time":11011.4163552,"data":"          O2_OCC_MORN    building_train_4/denver_2        270 o2_relax_1.00  0.00373  0.00373  0.00000 -0.00055 -0.00551\n"}
+,{"stream_name":"stdout","time":11011.416359094,"data":"          O2_OCC_MORN building_train_5/singapore_4        270 o2_relax_0.35  0.00145  0.00145  0.00000 -0.00034 -0.00669\n"}
+,{"stream_name":"stdout","time":11011.416362601,"data":"          O2_OCC_MORN   building_train_7/phoenix_3        270 o2_relax_0.70  0.00279  0.00279  0.00000 -0.00036 -0.01214\n"}
+,{"stream_name":"stdout","time":11011.416366212,"data":"          O2_OCC_PEAK   building_train_1/atlanta_2        315 o2_relax_0.35  0.00066  0.00066  0.00000 -0.00011 -0.00291\n"}
+,{"stream_name":"stdout","time":11011.416369988,"data":"          O2_OCC_PEAK building_train_2/fairbanks_2        315 o2_relax_0.35  0.00028  0.00028  0.00000  0.00027 -0.00024\n"}
+,{"stream_name":"stdout","time":11011.416374461,"data":"          O2_OCC_PEAK    building_train_4/denver_2        315   o2_tank_-6K  0.00000  0.00000  0.00000  0.00000  0.00000\n"}
+,{"stream_name":"stdout","time":11011.416378801,"data":"          O2_OCC_PEAK building_train_5/singapore_4        315 o2_relax_0.35  0.00280  0.00280  0.00000 -0.00005 -0.01144\n"}
+,{"stream_name":"stdout","time":11011.416383144,"data":"          O2_OCC_PEAK   building_train_7/phoenix_3        315 o2_relax_0.35  0.00202  0.00202  0.00000 -0.00037 -0.00907\n"}
+,{"stream_name":"stdout","time":11011.416392071,"data":"         O3_EOD_COAST   building_train_1/atlanta_2        120  o3_coast_-6K  0.00000  0.00000  0.00000  0.00000  0.00000\n"}
+,{"stream_name":"stdout","time":11011.416396298,"data":"         O3_EOD_COAST building_train_2/fairbanks_2        120 o3_relax_0.60  0.00013  0.00013  0.00000  0.00000 -0.00014\n"}
+,{"stream_name":"stdout","time":11011.416400325,"data":"         O3_EOD_COAST    building_train_4/denver_2        120  o3_coast_-6K  0.00000  0.00000  0.00000  0.00000  0.00000\n"}
+,{"stream_name":"stdout","time":11011.416404432,"data":"         O3_EOD_COAST building_train_5/singapore_4        120 o3_relax_0.60  0.00071  0.00071  0.00000  0.00000 -0.00291\n"}
+,{"stream_name":"stdout","time":11011.416408555,"data":"         O3_EOD_COAST   building_train_7/phoenix_3        120 o3_relax_0.60  0.00089  0.00089  0.00000  0.00000 -0.00366\n"}
+,{"stream_name":"stdout","time":11011.416412769,"data":"      V5_MORNING_0500   building_train_1/atlanta_2        240 morn_tank_+6K  0.00000  0.00000  0.00000  0.00000  0.00000\n"}
+,{"stream_name":"stdout","time":11011.416416349,"data":"      V5_MORNING_0500 building_train_2/fairbanks_2        240 morn_tank_+6K  0.00000  0.00000  0.00000  0.00000  0.00000\n"}
+,{"stream_name":"stdout","time":11011.416420237,"data":"      V5_MORNING_0500    building_train_4/denver_2        240 morn_tank_+6K -0.00091 -0.02445  0.02354  0.00169 -0.00159\n"}
+,{"stream_name":"stdout","time":11011.416424263,"data":"      V5_MORNING_0500 building_train_5/singapore_4        240 morn_tank_+6K  0.00000  0.00000  0.00000  0.00000  0.00000\n"}
+,{"stream_name":"stdout","time":11011.416428119,"data":"      V5_MORNING_0500   building_train_7/phoenix_3        240 morn_tank_+6K  0.00000  0.00000  0.00000  0.00000  0.00000\n"}
+,{"stream_name":"stdout","time":11011.416432021,"data":"V6_OCC_AFTERNOON_1530   building_train_1/atlanta_2        210 o2_relax_0.35  0.00022  0.00022  0.00000 -0.00006 -0.00103\n"}
+,{"stream_name":"stdout","time":11011.416436046,"data":"V6_OCC_AFTERNOON_1530 building_train_2/fairbanks_2        210 o2_relax_0.70  0.00024  0.00024  0.00000 -0.00004 -0.00041\n"}
+,{"stream_name":"stdout","time":11011.416439808,"data":"V6_OCC_AFTERNOON_1530    building_train_4/denver_2        210 o2_relax_0.35  0.00011  0.00011  0.00000  0.00000 -0.00031\n"}
+,{"stream_name":"stdout","time":11011.416443636,"data":"V6_OCC_AFTERNOON_1530 building_train_5/singapore_4        210 o2_relax_0.35  0.00063  0.00063  0.00000 -0.00095 -0.00487\n"}
+,{"stream_name":"stdout","time":11011.416447811,"data":"V6_OCC_AFTERNOON_1530   building_train_7/phoenix_3        210 o2_relax_0.35  0.00110  0.00110  0.00000  0.00000 -0.00444\n"}
+,{"stream_name":"stderr","time":11015.265152845,"data":"/usr/local/lib/python3.13/dist-packages/mistune.py:435: SyntaxWarning: invalid escape sequence '\\|'\n"}
+,{"stream_name":"stderr","time":11015.265194656,"data":"  cells[i][c] = re.sub('\\\\\\\\\\|', '|', cell)\n"}
+,{"stream_name":"stderr","time":11015.519848472,"data":"/usr/local/lib/python3.13/dist-packages/nbconvert/filters/filter_links.py:36: SyntaxWarning: invalid escape sequence '\\_'\n"}
+,{"stream_name":"stderr","time":11015.519881022,"data":"  text = re.sub(r'_', '\\_', text) # Escape underscores in display text\n"}
+,{"stream_name":"stderr","time":11016.481807868,"data":"[NbConvertApp] Converting notebook __notebook__.ipynb to notebook\n"}
+,{"stream_name":"stderr","time":11016.599870148,"data":"[NbConvertApp] Writing 542799 bytes to __notebook__.ipynb\n"}
+,{"stream_name":"stderr","time":11019.959387655,"data":"[NbConvertApp] Converting notebook __notebook__.ipynb to html\n"}
+,{"stream_name":"stderr","time":11020.719823316,"data":"[NbConvertApp] Writing 1296802 bytes to __results__.html\n"}
+]

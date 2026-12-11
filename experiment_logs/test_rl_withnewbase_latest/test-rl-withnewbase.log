@@ -1,0 +1,119 @@
+[{"stream_name":"stderr","time":7.450416225,"data":"0.00s - Debugger warning: It seems that frozen modules are being used, which may\n"}
+,{"stream_name":"stderr","time":7.450485181,"data":"0.00s - make the debugger miss breakpoints. Please pass -Xfrozen_modules=off\n"}
+,{"stream_name":"stderr","time":7.450491555,"data":"0.00s - to python to disable frozen modules.\n"}
+,{"stream_name":"stderr","time":7.450495519,"data":"0.00s - Note: Debugging will proceed. Set PYDEVD_DISABLE_FILE_VALIDATION=1 to disable this validation.\n"}
+,{"stream_name":"stderr","time":8.075397005,"data":"0.00s - Debugger warning: It seems that frozen modules are being used, which may\n"}
+,{"stream_name":"stderr","time":8.075431667,"data":"0.00s - make the debugger miss breakpoints. Please pass -Xfrozen_modules=off\n"}
+,{"stream_name":"stderr","time":8.075503109,"data":"0.00s - to python to disable frozen modules.\n"}
+,{"stream_name":"stderr","time":8.075508513,"data":"0.00s - Note: Debugging will proceed. Set PYDEVD_DISABLE_FILE_VALIDATION=1 to disable this validation.\n"}
+,{"stream_name":"stdout","time":9.374994413,"data":"OK: Crown v4 + Crown v5 + Crown v6 + smdp_options_v5 (unlocked) modules written to /tmp/sbc_ppo\n"}
+,{"stream_name":"stdout","time":16.400870271,"data":"Phase-Factored SMDP (smdp_options_v5 | Base=nextgen_crown_v6, params=951) | device=cuda | split=building_fold(f1) | train=20 scens (1368s) | val=10 scens (2016s) | lr=0.0025 | zero_base=True | clim_bal=True | cosine_lr=True\n"}
+,{"stream_name":"stdout","time":1283.321098885,"data":"[Iter 00a | VAL BASE nextgen_crown_v6] val_mean_2016 = -9.6974 (1266.9s)\n"}
+,{"stream_name":"stdout","time":1283.321956019,"data":"    building_train_2/atlanta_3    :  -4.2118\n"}
+,{"stream_name":"stdout","time":1283.322770015,"data":"    building_train_2/denver_8     :  -9.2085\n"}
+,{"stream_name":"stdout","time":1283.323653596,"data":"    building_train_2/fairbanks_2  : -27.6954\n"}
+,{"stream_name":"stdout","time":1283.324533581,"data":"    building_train_2/phoenix_6    : -15.4618\n"}
+,{"stream_name":"stdout","time":1283.325215701,"data":"    building_train_2/singapore_1  :  -8.6353\n"}
+,{"stream_name":"stdout","time":1283.325939437,"data":"    building_train_5/atlanta_6    :  -9.2052\n"}
+,{"stream_name":"stdout","time":1283.326808954,"data":"    building_train_5/denver_3     :  -6.7719\n"}
+,{"stream_name":"stdout","time":1283.327655643,"data":"    building_train_5/fairbanks_5  :  -2.8253\n"}
+,{"stream_name":"stdout","time":1283.328734129,"data":"    building_train_5/phoenix_1    :  -2.7783\n"}
+,{"stream_name":"stdout","time":1283.329801686,"data":"    building_train_5/singapore_4  : -10.1805\n"}
+,{"stream_name":"stdout","time":2274.338789933,"data":"[Iter 00b | TRAIN CONTROL-VARIATE CACHE] 20 train scens (mean=-10.0667) [991.0s]\n"}
+,{"stream_name":"stdout","time":2792.78561615,"data":"[Iter 01/10] trn_d_r_vs_base=-0.0094 | buf=(o1_day1=10 o1_lrn=30 o2=74 o3=37) | kl=(0.0000,0.0449,0.0116,0.0209) | sig=(0.32,1.35) | 513.1s\n"}
+,{"stream_name":"stdout","time":3328.235220918,"data":"[Iter 02/10] trn_d_r_vs_base=+0.0314 | buf=(o1_day1=20 o1_lrn=60 o2=152 o3=76) | kl=(0.0000,0.0323,0.0144,0.0212) | sig=(0.30,1.27) | 535.4s\n"}
+,{"stream_name":"stdout","time":3827.955817465,"data":"[Iter 03/10] trn_d_r_vs_base=-0.0101 | buf=(o1_day1=20 o1_lrn=60 o2=154 o3=77) | kl=(0.0000,0.0171,0.0150,0.0301) | sig=(0.28,1.18) | 499.7s\n"}
+,{"stream_name":"stdout","time":4365.690891887,"data":"[Iter 04/10] trn_d_r_vs_base=+0.0304 | buf=(o1_day1=20 o1_lrn=60 o2=152 o3=76) | kl=(0.0000,0.0160,0.0125,0.0172) | sig=(0.27,1.10) | 537.7s\n"}
+,{"stream_name":"stdout","time":4876.377620307,"data":"[Iter 05/10] trn_d_r_vs_base=-0.0014 | buf=(o1_day1=20 o1_lrn=60 o2=154 o3=77) | kl=(0.0000,0.0398,0.0044,0.0125) | sig=(0.25,1.02) | 510.7s\n"}
+,{"stream_name":"stdout","time":6131.776929218,"data":"  \u003e\u003e\u003e [Iter 05] VAL OOF (10 unseen scens): -9.6953 | gain_vs_nextgen_crown_v6=+0.0022 | W/L=7/3 | worst=-0.0083 (1255.4s)\n"}
+,{"stream_name":"stdout","time":6131.778246443,"data":"      building_train_2/atlanta_3  : d_r=-0.0002 | pre=+0.016h tank=+0.71K rel=0.027 grd=0.000\n"}
+,{"stream_name":"stdout","time":6131.779406229,"data":"      building_train_2/denver_8   : d_r=+0.0147 | pre=-0.063h tank=-2.00K rel=0.000 grd=0.029\n"}
+,{"stream_name":"stdout","time":6131.780379574,"data":"      building_train_2/fairbanks_2: d_r=-0.0083 | pre=-0.123h tank=-2.30K rel=0.000 grd=0.045\n"}
+,{"stream_name":"stdout","time":6131.781412447,"data":"      building_train_2/phoenix_6  : d_r=+0.0095 | pre=+0.039h tank=+0.73K rel=0.038 grd=0.000\n"}
+,{"stream_name":"stdout","time":6131.78243008,"data":"      building_train_2/singapore_1: d_r=-0.0005 | pre=+0.031h tank=+1.34K rel=0.039 grd=0.000\n"}
+,{"stream_name":"stdout","time":6131.783520263,"data":"      building_train_5/atlanta_6  : d_r=+0.0000 | pre=+0.029h tank=+1.35K rel=0.040 grd=0.000\n"}
+,{"stream_name":"stdout","time":6131.784566038,"data":"      building_train_5/denver_3   : d_r=+0.0009 | pre=-0.009h tank=-1.15K rel=0.005 grd=0.015\n"}
+,{"stream_name":"stdout","time":6131.785613175,"data":"      building_train_5/fairbanks_5: d_r=+0.0001 | pre=+0.016h tank=+0.57K rel=0.026 grd=0.000\n"}
+,{"stream_name":"stdout","time":6131.786557893,"data":"      building_train_5/phoenix_1  : d_r=+0.0052 | pre=+0.012h tank=-0.76K rel=0.006 grd=0.005\n"}
+,{"stream_name":"stdout","time":6131.78756991,"data":"      building_train_5/singapore_4: d_r=+0.0002 | pre=+0.031h tank=+1.20K rel=0.039 grd=0.000\n"}
+,{"stream_name":"stdout","time":6131.788570626,"data":"    [SMDP Telescoping Option Diagnostics across unseen scenarios]\n"}
+,{"stream_name":"stdout","time":6131.789551535,"data":"      O1_PRECOND_DAY1  ( 10 opts): sum_dr=+0.0000 sum_dcmf=+0.0000 | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000\n"}
+,{"stream_name":"stdout","time":6131.790881436,"data":"      O1_PRECOND_LRN   ( 40 opts): sum_dr=+0.1162 sum_dcmf=-0.1255 | pre=-0.000h tank=+0.00K rel=0.000 grd=0.000\n"}
+,{"stream_name":"stdout","time":6131.791783933,"data":"      O2_OCC_MORN      ( 48 opts): sum_dr=-0.0977 sum_dcmf=+0.0017 | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000\n"}
+,{"stream_name":"stdout","time":6131.792744517,"data":"      O2_OCC_PEAK      ( 48 opts): sum_dr=+0.0019 sum_dcmf=+0.0011 | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000\n"}
+,{"stream_name":"stdout","time":6131.79369136,"data":"      O3_EOD_COAST     ( 48 opts): sum_dr=+0.0018 sum_dcmf=-0.0002 | pre=+0.000h tank=-0.00K rel=0.067 grd=0.028\n"}
+,{"stream_name":"stdout","time":6131.79465382,"data":"      P0_PASSIVE       (  -     ): sum_dr=-0.0005 sum_dcmf=+0.0000\n"}
+,{"stream_name":"stdout","time":6131.798850219,"data":"  \u003e\u003e\u003e NEW BEST saved to /kaggle/working/hierarchical_ppo_weights.json (9,204 bytes)\n"}
+,{"stream_name":"stdout","time":6439.446291731,"data":"  [SMDP Snapshot X-Ray @ Iter 05] (307.6s):\n"}
+,{"stream_name":"stdout","time":6439.447168632,"data":"    building_train_2/fairbanks_2 | O1_PRECOND_DAY1  (510m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000\n"}
+,{"stream_name":"stdout","time":6439.448111647,"data":"    building_train_2/fairbanks_2 | O1_PRECOND_LRN   (510m) | pre=-0.167h tank=+0.00K rel=0.000 grd=0.000 | d_r=-0.0040 d_cmf=-0.0476\n"}
+,{"stream_name":"stdout","time":6439.448910286,"data":"    building_train_2/fairbanks_2 | O2_OCC_MORN      (270m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000\n"}
+,{"stream_name":"stdout","time":6439.449717774,"data":"    building_train_2/fairbanks_2 | O2_OCC_PEAK      (270m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000\n"}
+,{"stream_name":"stdout","time":6439.450581486,"data":"    building_train_2/fairbanks_2 | O3_EOD_COAST     ( 90m) | pre=+0.000h tank=-2.43K rel=0.000 grd=0.167 | d_r=-0.0006 d_cmf=+0.0000\n"}
+,{"stream_name":"stdout","time":6439.451448402,"data":"    building_train_2/denver_8    | O1_PRECOND_DAY1  (510m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000\n"}
+,{"stream_name":"stdout","time":6439.452268832,"data":"    building_train_2/denver_8    | O1_PRECOND_LRN   (510m) | pre=-0.072h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0003 d_cmf=-0.0057\n"}
+,{"stream_name":"stdout","time":6439.452989122,"data":"    building_train_2/denver_8    | O2_OCC_MORN      (270m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000\n"}
+,{"stream_name":"stdout","time":6439.453777203,"data":"    building_train_2/denver_8    | O2_OCC_PEAK      (270m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000\n"}
+,{"stream_name":"stdout","time":6439.454612896,"data":"    building_train_2/denver_8    | O3_EOD_COAST     ( 90m) | pre=+0.000h tank=-1.94K rel=0.000 grd=0.081 | d_r=-0.0001 d_cmf=+0.0001\n"}
+,{"stream_name":"stdout","time":6937.286498832,"data":"[Iter 06/10] trn_d_r_vs_base=+0.0465 | buf=(o1_day1=20 o1_lrn=60 o2=152 o3=76) | kl=(0.0000,0.0197,0.0032,0.0112) | sig=(0.23,0.93) | 497.8s\n"}
+,{"stream_name":"stdout","time":7478.005996731,"data":"[Iter 07/10] trn_d_r_vs_base=+0.0118 | buf=(o1_day1=20 o1_lrn=60 o2=154 o3=77) | kl=(0.0000,0.0135,0.0041,0.0129) | sig=(0.21,0.85) | 540.7s\n"}
+,{"stream_name":"stdout","time":7960.540180235,"data":"[Iter 08/10] trn_d_r_vs_base=+0.0522 | buf=(o1_day1=20 o1_lrn=60 o2=152 o3=76) | kl=(0.0000,0.0079,0.0066,0.0070) | sig=(0.20,0.77) | 482.5s\n"}
+,{"stream_name":"stdout","time":8442.522117825,"data":"[Iter 09/10] trn_d_r_vs_base=+0.0013 | buf=(o1_day1=20 o1_lrn=60 o2=150 o3=75) | kl=(0.0000,0.0153,0.0016,0.0031) | sig=(0.18,0.68) | 482.0s\n"}
+,{"stream_name":"stdout","time":8977.79223154,"data":"[Iter 10/10] trn_d_r_vs_base=+0.0270 | buf=(o1_day1=20 o1_lrn=60 o2=152 o3=76) | kl=(0.0000,0.0144,0.0027,0.0039) | sig=(0.16,0.60) | 535.3s\n"}
+,{"stream_name":"stdout","time":10230.394848246,"data":"  \u003e\u003e\u003e [Iter 10] VAL OOF (10 unseen scens): -9.6935 | gain_vs_nextgen_crown_v6=+0.0039 | W/L=6/4 | worst=-0.0090 (1252.6s)\n"}
+,{"stream_name":"stdout","time":10230.395967244,"data":"      building_train_2/atlanta_3  : d_r=-0.0010 | pre=+0.021h tank=+1.76K rel=0.058 grd=0.000\n"}
+,{"stream_name":"stdout","time":10230.396941015,"data":"      building_train_2/denver_8   : d_r=+0.0359 | pre=-0.105h tank=-1.66K rel=0.000 grd=0.016\n"}
+,{"stream_name":"stdout","time":10230.397919961,"data":"      building_train_2/fairbanks_2: d_r=-0.0090 | pre=-0.184h tank=-1.82K rel=0.000 grd=0.032\n"}
+,{"stream_name":"stdout","time":10230.398935954,"data":"      building_train_2/phoenix_6  : d_r=+0.0100 | pre=+0.054h tank=+1.63K rel=0.075 grd=0.000\n"}
+,{"stream_name":"stdout","time":10230.399859935,"data":"      building_train_2/singapore_1: d_r=+0.0006 | pre=+0.043h tank=+2.41K rel=0.075 grd=0.000\n"}
+,{"stream_name":"stdout","time":10230.400919897,"data":"      building_train_5/atlanta_6  : d_r=-0.0007 | pre=+0.040h tank=+2.44K rel=0.079 grd=0.000\n"}
+,{"stream_name":"stdout","time":10230.401890118,"data":"      building_train_5/denver_3   : d_r=+0.0028 | pre=-0.020h tank=-0.64K rel=0.017 grd=0.008\n"}
+,{"stream_name":"stdout","time":10230.402948804,"data":"      building_train_5/fairbanks_5: d_r=+0.0002 | pre=+0.021h tank=+1.65K rel=0.058 grd=0.000\n"}
+,{"stream_name":"stdout","time":10230.404011384,"data":"      building_train_5/phoenix_1  : d_r=-0.0001 | pre=+0.015h tank=-0.16K rel=0.024 grd=0.001\n"}
+,{"stream_name":"stdout","time":10230.405070096,"data":"      building_train_5/singapore_4: d_r=+0.0005 | pre=+0.043h tank=+2.27K rel=0.077 grd=0.000\n"}
+,{"stream_name":"stdout","time":10230.406125283,"data":"    [SMDP Telescoping Option Diagnostics across unseen scenarios]\n"}
+,{"stream_name":"stdout","time":10230.407181931,"data":"      O1_PRECOND_DAY1  ( 10 opts): sum_dr=+0.0000 sum_dcmf=+0.0000 | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000\n"}
+,{"stream_name":"stdout","time":10230.407894817,"data":"      O1_PRECOND_LRN   ( 40 opts): sum_dr=+0.1738 sum_dcmf=-0.2028 | pre=-0.005h tank=+0.00K rel=0.000 grd=0.000\n"}
+,{"stream_name":"stdout","time":10230.408794384,"data":"      O2_OCC_MORN      ( 48 opts): sum_dr=-0.1339 sum_dcmf=+0.0036 | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000\n"}
+,{"stream_name":"stdout","time":10230.40967589,"data":"      O2_OCC_PEAK      ( 48 opts): sum_dr=-0.0082 sum_dcmf=+0.0006 | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000\n"}
+,{"stream_name":"stdout","time":10230.410465945,"data":"      O3_EOD_COAST     ( 48 opts): sum_dr=+0.0081 sum_dcmf=-0.0007 | pre=+0.000h tank=+0.82K rel=0.141 grd=0.016\n"}
+,{"stream_name":"stdout","time":10230.411242519,"data":"      P0_PASSIVE       (  -     ): sum_dr=-0.0006 sum_dcmf=+0.0000\n"}
+,{"stream_name":"stdout","time":10230.414405974,"data":"  \u003e\u003e\u003e NEW BEST saved to /kaggle/working/hierarchical_ppo_weights.json (9,210 bytes)\n"}
+,{"stream_name":"stdout","time":10539.273055779,"data":"  [SMDP Snapshot X-Ray @ Iter 10] (308.8s):\n"}
+,{"stream_name":"stdout","time":10539.274102295,"data":"    building_train_2/fairbanks_2 | O1_PRECOND_DAY1  (510m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000\n"}
+,{"stream_name":"stdout","time":10539.2750736,"data":"    building_train_2/fairbanks_2 | O1_PRECOND_LRN   (510m) | pre=-0.236h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0049 d_cmf=-0.0526\n"}
+,{"stream_name":"stdout","time":10539.275910916,"data":"    building_train_2/fairbanks_2 | O2_OCC_MORN      (270m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000\n"}
+,{"stream_name":"stdout","time":10539.276783652,"data":"    building_train_2/fairbanks_2 | O2_OCC_PEAK      (270m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000\n"}
+,{"stream_name":"stdout","time":10539.277654181,"data":"    building_train_2/fairbanks_2 | O3_EOD_COAST     ( 90m) | pre=+0.000h tank=-1.87K rel=0.000 grd=0.127 | d_r=-0.0004 d_cmf=+0.0000\n"}
+,{"stream_name":"stdout","time":10539.278522229,"data":"    building_train_2/denver_8    | O1_PRECOND_DAY1  (510m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000\n"}
+,{"stream_name":"stdout","time":10539.279510095,"data":"    building_train_2/denver_8    | O1_PRECOND_LRN   (510m) | pre=-0.124h tank=+0.00K rel=0.000 grd=0.000 | d_r=-0.0009 d_cmf=-0.0115\n"}
+,{"stream_name":"stdout","time":10539.280443268,"data":"    building_train_2/denver_8    | O2_OCC_MORN      (270m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000\n"}
+,{"stream_name":"stdout","time":10539.281222459,"data":"    building_train_2/denver_8    | O2_OCC_PEAK      (270m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000\n"}
+,{"stream_name":"stdout","time":10539.282017706,"data":"    building_train_2/denver_8    | O3_EOD_COAST     ( 90m) | pre=+0.000h tank=-1.60K rel=0.000 grd=0.044 | d_r=-0.0001 d_cmf=+0.0000\n"}
+,{"stream_name":"stdout","time":10844.75042027,"data":"  [SMDP Snapshot X-Ray @ BEST_SAVED] (305.5s):\n"}
+,{"stream_name":"stdout","time":10844.75143967,"data":"    building_train_2/fairbanks_2 | O1_PRECOND_DAY1  (510m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000\n"}
+,{"stream_name":"stdout","time":10844.752365538,"data":"    building_train_2/fairbanks_2 | O1_PRECOND_LRN   (510m) | pre=-0.236h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0049 d_cmf=-0.0526\n"}
+,{"stream_name":"stdout","time":10844.75336269,"data":"    building_train_2/fairbanks_2 | O2_OCC_MORN      (270m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000\n"}
+,{"stream_name":"stdout","time":10844.754217123,"data":"    building_train_2/fairbanks_2 | O2_OCC_PEAK      (270m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000\n"}
+,{"stream_name":"stdout","time":10844.75506325,"data":"    building_train_2/fairbanks_2 | O3_EOD_COAST     ( 90m) | pre=+0.000h tank=-1.87K rel=0.000 grd=0.127 | d_r=-0.0004 d_cmf=+0.0000\n"}
+,{"stream_name":"stdout","time":10844.755972706,"data":"    building_train_2/denver_8    | O1_PRECOND_DAY1  (510m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000\n"}
+,{"stream_name":"stdout","time":10844.756922295,"data":"    building_train_2/denver_8    | O1_PRECOND_LRN   (510m) | pre=-0.124h tank=+0.00K rel=0.000 grd=0.000 | d_r=-0.0009 d_cmf=-0.0115\n"}
+,{"stream_name":"stdout","time":10844.757768876,"data":"    building_train_2/denver_8    | O2_OCC_MORN      (270m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000\n"}
+,{"stream_name":"stdout","time":10844.758623389,"data":"    building_train_2/denver_8    | O2_OCC_PEAK      (270m) | pre=+0.000h tank=+0.00K rel=0.000 grd=0.000 | d_r=+0.0000 d_cmf=+0.0000\n"}
+,{"stream_name":"stdout","time":10844.759840573,"data":"    building_train_2/denver_8    | O3_EOD_COAST     ( 90m) | pre=+0.000h tank=-1.60K rel=0.000 grd=0.044 | d_r=-0.0001 d_cmf=+0.0000\n"}
+,{"stream_name":"stdout","time":10844.7697766,"data":"DONE | base(crown_v6)=-9.6974 | best_rl=-9.6935 | gain=+0.0039\n"}
+,{"stream_name":"stdout","time":10844.769801469,"data":"Saved artifact: /kaggle/working/hierarchical_ppo_weights.json (9,210 bytes)\n"}
+,{"stream_name":"stdout","time":10844.769805111,"data":"Saved artifact: /kaggle/working/submit_crown_v6_smdp_trained.ipynb (461,944 bytes)\n"}
+,{"stream_name":"stdout","time":10844.769807924,"data":"Saved artifact: /kaggle/working/rl_train_log.txt (10,050 bytes)\n"}
+,{"stream_name":"stdout","time":10844.769810645,"data":"Saved artifact: /kaggle/working/rl_val_details.csv (1,846 bytes)\n"}
+,{"stream_name":"stdout","time":10844.769813061,"data":"Saved artifact: /kaggle/working/rl_option_decisions_val.csv (35,298 bytes)\n"}
+,{"stream_name":"stdout","time":10844.76981637,"data":"Saved artifact: /kaggle/working/rl_snapshot_decisions.csv (3,323 bytes)\n"}
+,{"stream_name":"stderr","time":10850.277094375,"data":"/usr/local/lib/python3.13/dist-packages/mistune.py:435: SyntaxWarning: invalid escape sequence '\\|'\n"}
+,{"stream_name":"stderr","time":10850.277126879,"data":"  cells[i][c] = re.sub('\\\\\\\\\\|', '|', cell)\n"}
+,{"stream_name":"stderr","time":10850.426550035,"data":"/usr/local/lib/python3.13/dist-packages/nbconvert/filters/filter_links.py:36: SyntaxWarning: invalid escape sequence '\\_'\n"}
+,{"stream_name":"stderr","time":10850.426573224,"data":"  text = re.sub(r'_', '\\_', text) # Escape underscores in display text\n"}
+,{"stream_name":"stderr","time":10851.274246732,"data":"[NbConvertApp] Converting notebook __notebook__.ipynb to notebook\n"}
+,{"stream_name":"stderr","time":10851.366640403,"data":"[NbConvertApp] Writing 471684 bytes to __notebook__.ipynb\n"}
+,{"stream_name":"stderr","time":10854.167262027,"data":"[NbConvertApp] Converting notebook __notebook__.ipynb to html\n"}
+,{"stream_name":"stderr","time":10854.773583061,"data":"[NbConvertApp] Writing 1192151 bytes to __results__.html\n"}
+]

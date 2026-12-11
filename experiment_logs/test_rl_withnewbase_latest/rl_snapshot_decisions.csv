@@ -1,0 +1,31 @@
+scenario,position,hour,horizon_m,precond_h,tank_bias_K,ahu_relax,guard_u,base_opt_r,rl_opt_r,delta_r,delta_cmf,tag
+building_train_2/fairbanks_2,O1_PRECOND_DAY1,1.92,510,0.0,0.0,0.0,0.0,-5.91509,-5.91509,0.0,0.0,Iter 05
+building_train_2/fairbanks_2,O1_PRECOND_LRN,1.92,510,-0.1674,0.0,0.0,0.0,-5.07239,-5.07635,-0.00396,-0.04761,Iter 05
+building_train_2/fairbanks_2,O2_OCC_MORN,7.5,270,0.0,0.0,0.0,0.0,-1.86624,-1.86624,0.0,0.0,Iter 05
+building_train_2/fairbanks_2,O2_OCC_PEAK,12.0,270,0.0,0.0,0.0,0.0,-1.14807,-1.14807,0.0,0.0,Iter 05
+building_train_2/fairbanks_2,O3_EOD_COAST,18.33,90,0.0,-2.4261,0.0,0.1673,-0.21258,-0.21323,-0.00065,0.0,Iter 05
+building_train_2/denver_8,O1_PRECOND_DAY1,1.92,510,0.0,0.0,0.0,0.0,-1.78975,-1.78975,0.0,0.0,Iter 05
+building_train_2/denver_8,O1_PRECOND_LRN,1.92,510,-0.0719,0.0,0.0,0.0,-1.6046,-1.60427,0.00033,-0.00566,Iter 05
+building_train_2/denver_8,O2_OCC_MORN,7.5,270,0.0,0.0,0.0,0.0,-0.71013,-0.71013,0.0,0.0,Iter 05
+building_train_2/denver_8,O2_OCC_PEAK,12.0,270,0.0,0.0,0.0,0.0,-0.26716,-0.26716,0.0,0.0,Iter 05
+building_train_2/denver_8,O3_EOD_COAST,18.33,90,0.0,-1.9368,0.0,0.081,-0.03789,-0.03799,-0.0001,9e-05,Iter 05
+building_train_2/fairbanks_2,O1_PRECOND_DAY1,1.92,510,0.0,0.0,0.0,0.0,-5.91509,-5.91509,0.0,0.0,Iter 10
+building_train_2/fairbanks_2,O1_PRECOND_LRN,1.92,510,-0.2363,0.0,0.0,0.0,-5.07239,-5.06753,0.00486,-0.05257,Iter 10
+building_train_2/fairbanks_2,O2_OCC_MORN,7.5,270,0.0,0.0,0.0,0.0,-1.86624,-1.86624,0.0,0.0,Iter 10
+building_train_2/fairbanks_2,O2_OCC_PEAK,12.0,270,0.0,0.0,0.0,0.0,-1.14807,-1.14807,0.0,0.0,Iter 10
+building_train_2/fairbanks_2,O3_EOD_COAST,18.33,90,0.0,-1.8697,0.0,0.1274,-0.21258,-0.21303,-0.00045,0.0,Iter 10
+building_train_2/denver_8,O1_PRECOND_DAY1,1.92,510,0.0,0.0,0.0,0.0,-1.78975,-1.78975,0.0,0.0,Iter 10
+building_train_2/denver_8,O1_PRECOND_LRN,1.92,510,-0.1242,0.0,0.0,0.0,-1.6046,-1.60554,-0.00094,-0.01152,Iter 10
+building_train_2/denver_8,O2_OCC_MORN,7.5,270,0.0,0.0,0.0,0.0,-0.71013,-0.71013,0.0,0.0,Iter 10
+building_train_2/denver_8,O2_OCC_PEAK,12.0,270,0.0,0.0,0.0,0.0,-0.26716,-0.26716,0.0,0.0,Iter 10
+building_train_2/denver_8,O3_EOD_COAST,18.33,90,0.0,-1.6025,0.0,0.0445,-0.03789,-0.03796,-7e-05,3e-05,Iter 10
+building_train_2/fairbanks_2,O1_PRECOND_DAY1,1.92,510,0.0,0.0,0.0,0.0,-5.91509,-5.91509,0.0,0.0,BEST_SAVED
+building_train_2/fairbanks_2,O1_PRECOND_LRN,1.92,510,-0.2363,0.0,0.0,0.0,-5.07239,-5.06753,0.00486,-0.05257,BEST_SAVED
+building_train_2/fairbanks_2,O2_OCC_MORN,7.5,270,0.0,0.0,0.0,0.0,-1.86624,-1.86624,0.0,0.0,BEST_SAVED
+building_train_2/fairbanks_2,O2_OCC_PEAK,12.0,270,0.0,0.0,0.0,0.0,-1.14807,-1.14807,0.0,0.0,BEST_SAVED
+building_train_2/fairbanks_2,O3_EOD_COAST,18.33,90,0.0,-1.8697,0.0,0.1274,-0.21258,-0.21303,-0.00045,0.0,BEST_SAVED
+building_train_2/denver_8,O1_PRECOND_DAY1,1.92,510,0.0,0.0,0.0,0.0,-1.78975,-1.78975,0.0,0.0,BEST_SAVED
+building_train_2/denver_8,O1_PRECOND_LRN,1.92,510,-0.1242,0.0,0.0,0.0,-1.6046,-1.60554,-0.00094,-0.01152,BEST_SAVED
+building_train_2/denver_8,O2_OCC_MORN,7.5,270,0.0,0.0,0.0,0.0,-0.71013,-0.71013,0.0,0.0,BEST_SAVED
+building_train_2/denver_8,O2_OCC_PEAK,12.0,270,0.0,0.0,0.0,0.0,-0.26716,-0.26716,0.0,0.0,BEST_SAVED
+building_train_2/denver_8,O3_EOD_COAST,18.33,90,0.0,-1.6025,0.0,0.0445,-0.03789,-0.03796,-7e-05,3e-05,BEST_SAVED

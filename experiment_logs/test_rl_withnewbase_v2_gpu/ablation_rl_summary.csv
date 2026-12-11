@@ -1,0 +1,5 @@
+case,base_policy,arch,zero_baseline,climate_balance,base_val,best_rl_val,latest_rl_val,rl_gain_vs_own_base,gain_vs_crown_v4,best_iter,W/L_vs_base,worst_scen,mean_pre_h,mean_tank_K,mean_rel_u,mean_grd_u,wall_s
+1_RL_v4_1_on_CrownV4,crown_v4,smdp_options_v4,True,True,-9.72262,-9.72262,-9.74866,0.0,0.0,0,0/0,0.0,0.0,0.0,0.0,0.0,7975.0
+2_RL_v5_on_CrownV4,crown_v4,smdp_options_v5,True,True,-9.72262,-9.72262,-9.74912,0.0,0.0,0,0/0,0.0,0.0,0.0,0.0,0.0,6009.1
+3_RL_v5_on_CrownV5,crown_v5,smdp_options_v5,True,True,-9.71233,-9.71233,-9.73945,0.0,0.01028,0,0/0,0.0,0.0,0.0,0.0,0.0,7832.7
+4_RL_v5_on_CrownV6,crown_v6,smdp_options_v5,True,True,-9.69741,-9.69741,-9.72353,0.0,0.02521,0,0/0,0.0,0.0,0.0,0.0,0.0,8465.9
