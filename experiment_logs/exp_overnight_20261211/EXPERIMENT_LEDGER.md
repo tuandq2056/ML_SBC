@@ -1,15 +1,15 @@
-# Overnight Experiment Ledger (`exp_overnight_20261211`)
+# Nhật ký thử nghiệm đêm 10-11/12/2026 (`exp_overnight_20261211`)
 
-| Timestamp (+07) | Step | Candidate / Arm | Suite | Result Summary | Gate / Status |
+| Giờ (+07) | Bước | Cấu hình / file | Tập test | Tóm tắt kết quả | Trạng thái |
 |---|---|---|---|---|---|
-| 00:17 | Step 0 | Smoke Tests | Git, Kaggle CLI, Opus 5.5, Fable 5.1 | Git clean `285f552`, `2` UTC slots left, `fallbackUsed=false` | PASS |
-| 00:30 | Step 0 | `build_ood_12x30d.py` | `12x30d` OOD | `6` synthetic buildings (`53-125` zones), `6` cold + `6` warm, `2` ASHP, smoke-tested | PASS (LOCKED) |
-| 01:03 | Step 1 | `run_discovery_7d.py` | `12x7d` + `6x5d` Oracle | Oracle 5d `+0.188..+0.860/scen`; `B2/fb2` recall `0.0%`; `action_t` `-13..18%` MAE; `oof_traj_7d.npz` saved | PASS |
-| 01:18 | Step 2 | `eval_oof_ml_metrics.py` | `oof_traj_7d.npz` (`3/3` Fold) | `Lag-Aligned 2R2C` beats `t-1` on `12/12` scenarios (up to `-41%` 3-step MAE); mass-conserving Bayes F1 beats uniform `3/3` Folds | PASS (ML OOF) |
-| 01:52 | Step 2 | `prewarm_tier2_base.py` | `18x30d` Base (`gateway`) | All `18/18` `CrownV6_Base_0RL` `30d` cached (`tier2/base_tier2_18x30d.csv`) | PASS |
-| 02:05 | Step 3 | `BranchB_CleanSlate_v1` | Canary `8x7d` | `mean_dR=-7548.85`, `sum_dCmf=-97570.61` (zero-airflow dispatch bug) | DROPPED |
-| 02:05–02:52 | Step 3 | `BranchA_WM_v1..v8` | Canary `8x7d` | Progressed from `-0.98244` (`v1`) to `+0.00768`, `sum_dCmf=+0.59264` (`v8`) | REFINED |
-| 02:35 | Step 3 | Live Lag Probe | `B1/phx5` + `B2/fb2` | Proved `corr(counts[2:], gt_sum[:-2])==1.0`; `applied[-2] + prev-older` yields `SNR=+30.01` (`94.9%` hit) vs `-0.42` | KEY INSIGHT |
+| 00:17 | Step 0 | Kiểm tra môi trường | Git, Kaggle CLI, Opus 5.5, Fable 5.1 | Git sạch `285f552`, còn `2` slot UTC, `fallbackUsed=false` | PASS |
+| 00:30 | Step 0 | `build_ood_12x30d.py` | `12x30d` OOD | `6` tòa tự sinh (`53-125` zone), `6` lạnh + `6` nóng, `2` ASHP, smoke-test OK | PASS (LOCKED) |
+| 01:03 | Step 1 | `run_discovery_7d.py` | `12x7d` + `6x5d` Oracle | Oracle 5d `+0.188..+0.860/scen`; `B2/fb2` recall `0.0%`; `action_t` giảm `13-18%` MAE; lưu `oof_traj_7d.npz` | PASS |
+| 01:18 | Step 2 | `eval_oof_ml_metrics.py` | `oof_traj_7d.npz` (3/3 Fold) | `Lag-Aligned 2R2C` thắng `t-1` trên 12/12 kịch bản (tới `-41%` 3-step MAE); lọc Bayes bảo toàn tổng thắng uniform 3/3 Fold | PASS (ML OOF) |
+| 01:52 | Step 2 | `prewarm_tier2_base.py` | `18x30d` Base (`gateway`) | Cache xong 18/18 kịch bản `CrownV6_Base_0RL` 30d (`results/base_tier2_18x30d.csv`) | PASS |
+| 02:05 | Step 3 | `BranchB_CleanSlate_v1` | Canary `8x7d` | `mean_dR=-7548.85`, `sum_dCmf=-97570.61` (lỗi thiếu lưu lượng quạt ở tải thấp) | DROPPED |
+| 02:05-02:52 | Step 3 | `BranchA_WM_v1..v8` | Canary `8x7d` | Tăng dần từ `-0.98244` (`v1`) lên `+0.00768`, `sum_dCmf=+0.59264` (`v8`) | REFINED |
+| 02:35 | Step 3 | Đo trễ trực tiếp | `B1/phx5` + `B2/fb2` | Xác nhận `corr(counts[2:], gt_sum[:-2])==1.0`; `applied[-2] + prev-older` cho `SNR=+30.01` (`94.9%` hit) so với `-0.42` | KEY INSIGHT |
 | 03:12 | Step 3 | `BranchA_WM_v8` | Tier 1 `30x7d` | `mean_dR=-0.03835`, `6W/24L`, `sum_dCmf=-0.50688`, `B4/fb4=-0.65317` | FAIL GATE 1 |
 | 03:19 | Step 3 | `BranchA_Final_v1` | Canary `8x7d` | `mean_dR=+0.01499`, `5W/3L`, `sum_dCmf=+0.64809`, `B7/fb7=+0.19608` | PROMOTED -> TIER 1 |
 | 03:24 | Step 3 | `BranchA_Final_noGamma` | Canary `8x7d` | `mean_dR=+0.01490`, `5W/3L`, `sum_dCmf=+0.64812` | ABLATION |
