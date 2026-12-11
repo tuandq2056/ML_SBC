@@ -1,0 +1,17 @@
+policy_name,scenario,building,weather,fold,mode,n_steps,total_r,total_cmf,w1_r,w2_r,w3_r,w4_r,mean_ms_step,wall_sec
+Diag_A_noCoolClamp,building_train_8/singapore_7,building_train_8,singapore_7,2,crn_7d,2016,-10.94093965,-0.06868312,-10.94093965,0.00000000,0.00000000,0.00000000,4.1773,105.90
+Diag_A_noCoolClamp,building_train_7/phoenix_3,building_train_7,phoenix_3,0,crn_7d,2016,-8.68826006,-0.22970294,-8.68826006,0.00000000,0.00000000,0.00000000,4.8562,115.04
+Diag_A_noCoolClamp,building_train_1/phoenix_5,building_train_1,phoenix_5,0,crn_7d,2016,-24.34250329,-0.11135955,-24.34250329,0.00000000,0.00000000,0.00000000,4.2490,150.27
+Diag_A_noCoolClamp,building_train_1/fairbanks_1,building_train_1,fairbanks_1,0,crn_7d,2016,-76.94031706,-0.18967113,-76.94031706,0.00000000,0.00000000,0.00000000,4.2210,150.42
+Diag_B_noMP,building_train_8/singapore_7,building_train_8,singapore_7,2,crn_7d,2016,-10.94902994,-0.07310998,-10.94902994,0.00000000,0.00000000,0.00000000,3.3584,90.55
+Diag_B_noMP,building_train_7/phoenix_3,building_train_7,phoenix_3,0,crn_7d,2016,-8.66733222,-0.22296236,-8.66733222,0.00000000,0.00000000,0.00000000,3.9633,100.43
+Diag_B_noMP,building_train_1/fairbanks_1,building_train_1,fairbanks_1,0,crn_7d,2016,-76.94021766,-0.18966616,-76.94021766,0.00000000,0.00000000,0.00000000,3.5602,134.39
+Diag_B_noMP,building_train_1/phoenix_5,building_train_1,phoenix_5,0,crn_7d,2016,-24.34257366,-0.11140405,-24.34257366,0.00000000,0.00000000,0.00000000,3.5736,134.88
+Diag_C_noClamp_noMP,building_train_8/singapore_7,building_train_8,singapore_7,2,crn_7d,2016,-10.94902994,-0.07310998,-10.94902994,0.00000000,0.00000000,0.00000000,3.2617,87.61
+Diag_C_noClamp_noMP,building_train_7/phoenix_3,building_train_7,phoenix_3,0,crn_7d,2016,-8.66733222,-0.22296236,-8.66733222,0.00000000,0.00000000,0.00000000,3.7795,96.63
+Diag_C_noClamp_noMP,building_train_1/fairbanks_1,building_train_1,fairbanks_1,0,crn_7d,2016,-76.94021766,-0.18966616,-76.94021766,0.00000000,0.00000000,0.00000000,3.5368,133.20
+Diag_C_noClamp_noMP,building_train_1/phoenix_5,building_train_1,phoenix_5,0,crn_7d,2016,-24.34250329,-0.11135955,-24.34250329,0.00000000,0.00000000,0.00000000,3.5277,134.28
+Diag_D_H1_H4_only,building_train_8/singapore_7,building_train_8,singapore_7,2,crn_7d,2016,-10.93205843,-0.06554400,-10.93205843,0.00000000,0.00000000,0.00000000,3.2197,89.88
+Diag_D_H1_H4_only,building_train_7/phoenix_3,building_train_7,phoenix_3,0,crn_7d,2016,-8.67043960,-0.22725259,-8.67043960,0.00000000,0.00000000,0.00000000,3.5811,99.15
+Diag_D_H1_H4_only,building_train_1/fairbanks_1,building_train_1,fairbanks_1,0,crn_7d,2016,-77.12682232,-0.19821770,-77.12682232,0.00000000,0.00000000,0.00000000,3.4388,134.67
+Diag_D_H1_H4_only,building_train_1/phoenix_5,building_train_1,phoenix_5,0,crn_7d,2016,-24.34177158,-0.10832997,-24.34177158,0.00000000,0.00000000,0.00000000,3.4099,135.02
