@@ -5,10 +5,12 @@ Thư mục này lưu toàn bộ mã nguồn sạch, notebook 3 cell đã nộp K
 ## Thành phần chính
 
 - Mã nguồn lõi: [code/two_node_dispatch.py](./code/two_node_dispatch.py) (`795` dòng, `1` lớp `TwoNodeDispatchPolicy`, `23` tham số `DEFAULTS`, thuần Python/NumPy và `scipy.ndimage` tùy chọn).
-- Notebook nộp Kaggle: [notebooks/submit_two_node_dispatch.ipynb](./notebooks/submit_two_node_dispatch.ipynb) (`3` cell, `0` output, đã nộp tại `https://www.kaggle.com/code/meoluoi3/submit-two-node-dispatch`, `Submission ref 59740050`).
+- Notebook nộp Kaggle: [notebooks/submit_two_node_dispatch.ipynb](./notebooks/submit_two_node_dispatch.ipynb) (`3` cell, `0` output, đã nộp tại `https://www.kaggle.com/code/meoluoi3/submit-two-node-dispatch`, `Submission ref 59740050`, **Public LB = `0.00931`**).
 - Kiểm chứng đóng gói: [code/build_and_verify_two_node.py](./code/build_and_verify_two_node.py) và log kiểm tra [results/two_node_dispatch_audit.json](./results/two_node_dispatch_audit.json) (`ALL_GATES_PASS = True`, `nbclient` 288 bước `20.0s`, khớp bit `0.0`).
 - Tóm tắt điều hành (1 trang): [reports/TOM_TAT_TWO_NODE_DISPATCH.md](./reports/TOM_TAT_TWO_NODE_DISPATCH.md).
 - Báo cáo kỹ thuật và đối chứng đầy đủ: [reports/BAO_CAO_CHI_TIET_TWO_NODE_DISPATCH.md](./reports/BAO_CAO_CHI_TIET_TWO_NODE_DISPATCH.md).
+- Giải trình toàn bộ tham số, test buổi sáng và Ablation 144 container: [reports/GIAI_TRINH_THAM_SO_VA_ABLATION.md](./reports/GIAI_TRINH_THAM_SO_VA_ABLATION.md).
+- Tổng hợp Insight `TwoNodeDispatchPolicy` và xuyên suốt các Wave: [reports/TONG_HOP_INSIGHT_VA_LICH_SU_WAVE.md](./reports/TONG_HOP_INSIGHT_VA_LICH_SU_WAVE.md).
 
 ## Kết quả đối chứng chính
 
