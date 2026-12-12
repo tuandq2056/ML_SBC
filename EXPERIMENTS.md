@@ -33,6 +33,10 @@ Chi tiet ly thuyet, kien truc va quy trinh push file xem tai [`WORKFLOW.md`](WOR
 
 ---
 
+## CleanV3 × Crown · ablation H1, H3, H4 và kiểm chứng Full6
+
+Trên 30 kịch bản × 8.640 bước, 07 H3+H4 đạt **0.0066471258** và 01 Full6 đạt **0.0066480194**. So trực tiếp, 07 thắng 11 và thua 19. Public LB do nhóm ghi nhận là **0.00957** cho cả 01 và 07, **0.00959** cho 04. Ở lượt 7 ngày cùng seed, 09 kém Full6 0.14013%, còn 10 hòa 30/30. Điểm 30 ngày của 09/10 đang chờ thực nghiệm. [Notebook và quy trình chạy](notebooks/crown_meo_30d/README.md) · [Số liệu 30 ngày](experiment_logs/wave_crown_meo/30d/comparison/ranking.csv) · [Số liệu 7 ngày](experiment_logs/wave_crown_meo/7d/report_7d.json).
+
 ## Crown v7 thuần vật lý · 11/12/2026
 
 [Phương pháp, kết quả và giới hạn](experiment_logs/wave_crown_v7_physics/README.md) · [Notebook và mã nguồn](notebooks/crown_v7_physics/README.md)

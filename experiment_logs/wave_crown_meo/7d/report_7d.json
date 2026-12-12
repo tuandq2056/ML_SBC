@@ -1,0 +1,140 @@
+{
+  "days": 7,
+  "steps_per_scenario": 2016,
+  "scenarios": 30,
+  "completed_episodes": 90,
+  "total_simulated_steps": 181440,
+  "mean_scores": {
+    "01_full6": 0.0059381808769742184,
+    "09_h3_load": 0.005946502294141306,
+    "10_gas_plan_mode": 0.0059381808769742184
+  },
+  "comparisons_against_01_full6": {
+    "09_h3_load": {
+      "gain": -8.321417167088089e-06,
+      "improvement_pct": -0.14013411412500187,
+      "wins": 1,
+      "ties": 13,
+      "losses": 16,
+      "gain_without_best": -8.881221527799234e-06,
+      "best": {
+        "building_train_8/fairbanks_8": 7.912909293535109e-06
+      },
+      "worst": {
+        "building_train_7/fairbanks_7": -0.0001033465891345656
+      },
+      "by_climate": {
+        "atlanta": -2.1446954722599892e-06,
+        "denver": -7.688490500811642e-06,
+        "fairbanks": -3.08048260836294e-05,
+        "phoenix": -9.690737787394173e-07,
+        "singapore": 0.0
+      },
+      "by_building": {
+        "building_train_1": -1.3300585765641556e-05,
+        "building_train_2": -6.6454542057105445e-06,
+        "building_train_4": -4.987128421355064e-06,
+        "building_train_5": -3.392777854594256e-06,
+        "building_train_7": -2.289746099334482e-05,
+        "building_train_8": 1.2949042381177073e-06
+      },
+      "totals_difference": {
+        "comfort_regret": -0.4890805345298972,
+        "energy_cost": 0.583469539968064,
+        "carbon": 0.46568487736658426,
+        "gas_kWh": 45.40817458470701,
+        "cooling_kWh": 22.122776997370238,
+        "fan_kWh": 1.7709099248249913,
+        "pump_kWh": 0.4384716517366769,
+        "ashp_heat_kWh": 0.0,
+        "occupied_release_zone_steps": 39.0,
+        "checked_zone_steps": -2407.0,
+        "unmapped_zone_steps": 0.0
+      }
+    },
+    "10_gas_plan_mode": {
+      "gain": 0.0,
+      "improvement_pct": 0.0,
+      "wins": 0,
+      "ties": 30,
+      "losses": 0,
+      "gain_without_best": 0.0,
+      "best": {
+        "building_train_8/singapore_7": 0.0
+      },
+      "worst": {
+        "building_train_1/atlanta_2": 0.0
+      },
+      "by_climate": {
+        "atlanta": 0.0,
+        "denver": 0.0,
+        "fairbanks": 0.0,
+        "phoenix": 0.0,
+        "singapore": 0.0
+      },
+      "by_building": {
+        "building_train_1": 0.0,
+        "building_train_2": 0.0,
+        "building_train_4": 0.0,
+        "building_train_5": 0.0,
+        "building_train_7": 0.0,
+        "building_train_8": 0.0
+      },
+      "totals_difference": {
+        "comfort_regret": 0.0,
+        "energy_cost": 0.0,
+        "carbon": 0.0,
+        "gas_kWh": 0.0,
+        "cooling_kWh": 0.0,
+        "fan_kWh": 0.0,
+        "pump_kWh": 0.0,
+        "ashp_heat_kWh": 0.0,
+        "occupied_release_zone_steps": 0.0,
+        "checked_zone_steps": 0.0,
+        "unmapped_zone_steps": 0.0
+      }
+    }
+  },
+  "comparison_09_against_10": {
+    "gain": -8.321417167088089e-06,
+    "improvement_pct": -0.14013411412500187,
+    "wins": 1,
+    "ties": 13,
+    "losses": 16,
+    "gain_without_best": -8.881221527799234e-06,
+    "best": {
+      "building_train_8/fairbanks_8": 7.912909293535109e-06
+    },
+    "worst": {
+      "building_train_7/fairbanks_7": -0.0001033465891345656
+    },
+    "by_climate": {
+      "atlanta": -2.1446954722599892e-06,
+      "denver": -7.688490500811642e-06,
+      "fairbanks": -3.08048260836294e-05,
+      "phoenix": -9.690737787394173e-07,
+      "singapore": 0.0
+    },
+    "by_building": {
+      "building_train_1": -1.3300585765641556e-05,
+      "building_train_2": -6.6454542057105445e-06,
+      "building_train_4": -4.987128421355064e-06,
+      "building_train_5": -3.392777854594256e-06,
+      "building_train_7": -2.289746099334482e-05,
+      "building_train_8": 1.2949042381177073e-06
+    },
+    "totals_difference": {
+      "comfort_regret": -0.4890805345298972,
+      "energy_cost": 0.583469539968064,
+      "carbon": 0.46568487736658426,
+      "gas_kWh": 45.40817458470701,
+      "cooling_kWh": 22.122776997370238,
+      "fan_kWh": 1.7709099248249913,
+      "pump_kWh": 0.4384716517366769,
+      "ashp_heat_kWh": 0.0,
+      "occupied_release_zone_steps": 39.0,
+      "checked_zone_steps": -2407.0,
+      "unmapped_zone_steps": 0.0
+    }
+  }
+}
