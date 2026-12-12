@@ -1,0 +1,59 @@
+{
+  "policy": "TwoNodeDispatchPolicy",
+  "ast_hygiene": {
+    "forbidden_terms": 0,
+    "semicolons": 0,
+    "unused_imports": 0,
+    "unused_self_attrs": 0,
+    "defaults_count": 23,
+    "unused_defaults": 0,
+    "pass": true
+  },
+  "parity": {
+    "B1_fb1": {
+      "steps": 288,
+      "max_cont_diff": 0.0,
+      "max_disc_diff": 0,
+      "pass": true
+    },
+    "B4_sg3": {
+      "steps": 288,
+      "max_cont_diff": 0.0,
+      "max_disc_diff": 0,
+      "pass": true
+    }
+  },
+  "nbclient_e2e": {
+    "nbclient_steps": 288,
+    "nbclient_sec": 20.05,
+    "parquet_bytes": 1030,
+    "pass": true
+  },
+  "day4_harness": {
+    "B2_fb2_day4": {
+      "steps": 1152,
+      "mean_ms_step": 2.671,
+      "nan_safe": false,
+      "pass": true
+    },
+    "B7_fb7_day4": {
+      "steps": 1152,
+      "mean_ms_step": 1.346,
+      "nan_safe": false,
+      "pass": true
+    },
+    "ASHP_oodv4_tr_s903_at4": {
+      "steps": 288,
+      "mean_ms_step": 1.2,
+      "nan_safe": false,
+      "pass": true
+    },
+    "NaN_injection_B1_phx5": {
+      "steps": 288,
+      "mean_ms_step": 0.619,
+      "nan_safe": true,
+      "pass": true
+    }
+  },
+  "ALL_GATES_PASS": true
+}
