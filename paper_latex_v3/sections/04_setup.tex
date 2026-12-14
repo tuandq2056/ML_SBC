@@ -1,0 +1,33 @@
+\section{Experimental setup and dataset audit}
+\label{sec:setup}
+
+All primary evaluations run on the patched \textit{Smart Buildings} simulator~\citep{goldfeder2024sbsim} with boiler energy conservation, small-chamber filtering, occupancy sensor alignment, and flow-weighted return mixing enabled (earlier \textit{Wave 0--7b} RL runs used the pre-patch simulator and are kept separate). A deep-copy patch (\texttt{\_collect\_superlu\_memo}) clones sparse \textit{SuperLU} solver states for counterfactual branching, and Modal containers pin single threads (\texttt{OMP\_NUM\_THREADS=1}, \texttt{NUMBA\_NUM\_THREADS=1}) for deterministic floating-point parity.
+
+\paragraph{Balanced splits, CRN, and evaluation suites.}
+Grouping the six development buildings into material-balanced folds (\texttt{[1,7] | [2,5] | [4,8]}) cuts cross-fold spread from $1.175$ to $0.283$. Within each episode, per-step common random numbers (CRN) lock convective turbulence seeds across controllers, cutting inter-run variance from $0.0029$--$0.0089$ to $0.000\text{e+}00$. We use four suites:
+(1)~\textbf{7-day screening} (\texttt{30x7d}, \texttt{7d-canary8}, \texttt{Fold-1 OOF} on unseen buildings $2$/$5$);
+(2)~\textbf{30-day dev suites} (\texttt{18x30d}, \texttt{30x30d}, mandatory \textit{Gate 1} to catch Week 2--4 reversals);
+(3)~\textbf{Unseen OOD} (\texttt{ood\_v4}, $12\times 30\text{d}$ across $74$--$139$ zones including two tankless ASHP plants); and
+(4)~\textbf{Two-node probes} ($17{,}280$ counterfactual $6$-hour blocks across \texttt{18x30d} and $8$ perturbation probes on $144$ Modal containers).
+
+\paragraph{Dataset evolution.}
+Table~\ref{tab:data_evo} summarizes five dataset generations (Appendices~\ref{app:audits}--\ref{app:rl_wm_details}). Early releases (\textit{Data V1}--\textit{V3}) anchored around \textit{EmptyDay} (\texttt{arm0}, $338.5$\,K tank) for residual learning and $\Delta r$, coupling states to one base; \textit{Proc 7d} removes dev/base lock-in via multi-behavior procedural rollouts as a verified future-RL benchmark rather than Section~\ref{sec:results}'s training source.
+
+\begin{table}[t]
+  \caption{Evolution across five offline dataset generations: coverage, noise design, utility, and limitations.}
+  \label{tab:data_evo}
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{p{1.75cm}p{1.7cm}p{3.1cm}p{3.0cm}p{2.9cm}}
+    \toprule
+    Generation & Coverage & Sampling / Noise Design & Utility & Metrics \& Key Limitation \\
+    \midrule
+    \textit{Data V1} & $51.5$k / $1.39$M & Multi-axis 4D; $11$D causal & \textit{ThermalResNet} ($0.00997$) & $\mathrm{VIF}\gg 5$; \textit{TD3+BC} collapsed \\
+    \textit{Data V2} & $180.9$k / $6.5$M & Ortho 4-axis + $\Delta r$; \texttt{+ua} & \textit{Warp-IQL}; Day 3--7 audit & $\mathrm{SNR}\;12$--$17\times$; \texttt{ua} $-58\%$ OOD \\
+    \textit{Data V3} & $18$ bldgs ($42$ eps) & $6$-axis ortho + $18$D (no \texttt{ua}) & $31$/$35$D RL; $+0.0961$ blind & $-32.2\%$ MAE; \texttt{arm0}-locked ($4.8\%$ sweet-spot) \\
+    \textit{Near-Opt V3} & $1.40$M (\textit{Pilot-6}) & Bernoulli+OU ($\rho=0.80$); $H=24$ & $H=24$ \textit{HistoryAWR} ($-15.76$) & $100\%$ near-opt; leaked dev/\textit{Crown} \\
+    \textit{Proc 7d} & $10.13$M ($80$ eps) & $10$ UED + $18$ weather; Multi-beh.\ \textit{CoDA} & World Model \& Bellman $Q$ & \textbf{4/4 Gates}; MAE $0.0445^\circ\mathrm{C}$; $Q$-rank $1.0$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}

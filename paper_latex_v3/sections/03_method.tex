@@ -1,0 +1,52 @@
+\section{Methodology}
+\label{sec:method}
+
+\subsection{Single-node grey-box controllers (\textit{Crown} and \textit{CleanV3})}
+\label{sec:crown}
+
+Starting from an online 2R2C observer over a $91$-point grid (\textit{NextGen}), we add four physical layers:
+(1)~\textbf{Tank free-coasting and Hermite pre-cooling (\textit{Arm 4--5}):} commanding $310.0$\,K ($Q_{\mathrm{burner}}=0$) when reheat is idle to let the insulated boiler tank free-coast without standing-loss fuel burn, and scheduling pre-cooling along $s(p) = 3p^2 - 2p^3$ ($p \in [0,1]$) to avoid chiller spikes, followed by a $5$-step vectorized physics MPC;
+(2)~\textbf{Poisson vacancy and cold-safe margin (\textit{Apex v2}):} modeling individual motion triggers as Bernoulli($1/36$) events gives false-vacancy probability $P_{\mathrm{false\_vac}}(k,m) = (35/36)^{m k}$ over $k$ empty steps, replacing static $1.5$\,h shutdowns, while cold-safe margins tighten comfort only for $\mathrm{OAT} \ge 14^\circ\mathrm{C}$;
+(3)~\textbf{Causal residual RLS and TOU weighting (\textit{Crown v4}):} an 8-feature RLS residual predictor (diurnal harmonics, $\mathrm{OAT}$, $\Delta\mathrm{OAT}$, occupancy, within-AHU spread), exact hourly TOU/carbon ratios, online \textit{Boiler} vs.\ \textit{ASHP} classification, and an AHU-group morning ramp estimator (\textit{CtrlY}) initialized by geometric thermal capacitance $C_{\mathrm{tot}} = \sum_{z=1}^V (3800 A_z + 21000\sqrt{A_z})$\,[J/K];
+(4)~\textbf{Lag alignment and clean extensions (\textit{Crown v5--v7}, \textit{CleanV3}):} aligning $05\text{:}55$ preconditioning to \texttt{observation\_delay = 1}, isolating single- or multi-occupant departures (\texttt{moved} $\ge 2$, MAD $>8$, $70$\,W/person prior) on a shadow two-node observer to relax empty rooms ($-3.0/+10.0$\,K or $-6.0/+10.0$\,K), airflow-weighted return mixing, and continuous sub-zero preconditioning below $-5^\circ\mathrm{C}$.
+
+\subsection{Closed-form two-node 3D dispatch}
+\label{sec:twonode}
+
+Single-node controllers lock AHU static pressure to the single worst zone ($p_{\mathrm{exact}}$), inflating fan power across mild rooms. \textit{TwoNodeDispatchPolicy} extends the implicit two-node observer and joint 3D grid of \textit{HeatBalanceDispatchPolicy} (\textit{nmindui}) in a standalone $795$-line NumPy module ($23$ parameters, Algorithm~\ref{alg:twonode}). Each zone $z$ updates observable air temperature $T_{z,t}$ and latent slab mass $T_{m,z,t}$ (\texttt{mass\_rate} $= 0.025$, $G_{m,z} = 11.5 A_z$, $C_{a,z} = 3800 A_z$) via implicit Euler steps:
+\begin{align}
+  C_{a,z}\frac{T_{z,t+1} - T_{z,t}}{\Delta t} &= G_{\mathrm{out},z}(T_{\mathrm{out},t} - T_{z,t+1}) + G_{m,z}(T_{m,z,t+1} - T_{z,t+1}) + \dot{m}_{z,t} c_p (T_{\mathrm{in},z,t} - T_{z,t+1}) + Q_{\mathrm{int},z,t}, \label{eq:node_air}\\
+  C_{m,z}\frac{T_{m,z,t+1} - T_{m,z,t}}{\Delta t} &= G_{m,z}(T_{z,t+1} - T_{m,z,t+1}). \label{eq:node_mass}
+\end{align}
+Note that in the \texttt{\_step\_model} implementation, outdoor conductive loss $G_{\mathrm{out},z}(T_{\mathrm{out},t} - T_{z,t+1})$ is lumped into the adaptive background disturbance \texttt{load} rather than tracked as an explicit separate conductance variable. Internal load separates continuous disturbance \texttt{load} ($\eta_{\mathrm{load}} = 0.78$) from schedule jumps \texttt{mode\_step} updated whenever \texttt{now\_flag} transitions (\texttt{applied[-3][3] != applied[-2][3]}) when replaying \texttt{applied[-2]}, while gain $g_z$ adapts via NLMS. Given mass pull $P_z = Q_{\mathrm{int},z,t} + G_{m,z} T_{m,z,t}$, each AHU $k$ evaluates $\mathcal{G}_{504}$ ($9$ pressures $200$--$2000$\,Pa $\times$ $14$ SAT values $285$--$305$\,K $\times$ $4$ recirculation levels $\{0.70, 0.50, 0.25, 0.0\}$). Supply temperature $T_{\mathrm{sup}}$ yields full conductance $g_{\mathrm{full}} = \rho c_p \dot{V}_{\max}\sqrt{p/2000}$ and $g_{\mathrm{min}} = 0.10 g_{\mathrm{full}}$. Reheat coil power $Q_{\mathrm{coil}}$ is inverted analytically under valve capacity $Q_{\mathrm{cap}} = C_{\mathrm{valve}}\sqrt{20.0}\max(T_{\mathrm{hw},t}-T_{\mathrm{sup},k,t},0)$ ($C_{\mathrm{valve}}=125.4$\,W/K) and discharge limit $T_{\mathrm{lim}} = 308.15$\,K:
+\begin{equation}
+  Q_{\mathrm{coil}} = \mathrm{clip}\!\Big(\mathrm{need\_lo} + g_{\mathrm{heat}}(T_{\mathrm{lo}} - T_{\mathrm{sup}}),\; 0,\; \min\!\big(g_{\mathrm{heat}}(T_{\mathrm{lim}} - T_{\mathrm{sup}}),\, Q_{\mathrm{cap}}\big)\Big).
+  \label{eq:coil_inv}
+\end{equation}
+Comfort deviations $e_{z,t+1}$ follow the simulator piecewise linear-to-quadratic curve $\psi(e)$ at $5.0$\,K (quadratic penalty above $5.0$\,K), and each AHU selects the tuple $g_{k,t}^\star \in \mathcal{G}_{504}$ minimizing TOU-weighted fan, chiller ($\mathrm{COP} = 3.5$), fuel, pump ($\eta_{\mathrm{pump}} = 0.70$), and comfort cost (or shuts off if standby is cheaper).
+
+\paragraph{Six team upgrades.}
+Over the inherited frame, \textit{TwoNodeDispatchPolicy} adds: (1) exact hourly TOU/carbon and hydraulic pump weighting; (2) online \textit{Boiler} vs.\ \textit{ASHP} voting ($\ge 3.0$\,K water steps) with OAT-dependent ASHP $\mathrm{COP}$; (3) seasonal hydronic targets ($310.0$\,K warm idle, $313.5$\,K idle, $349.5$\,K cold precharge below $-5^\circ\mathrm{C}$); (4) $14$-level SAT grid and simulator-matched $5$\,K shaping; (5) multi-person ($1\dots 6$) departure calibration releasing empty zones ($-7.0/+10.5$\,K); and (6) $q_{90}$ morning shortfall adaptation (\texttt{lead\_scale} $\in [0.70, 2.00]$) with holiday deferral. Because $q_{90}$ ignores the coldest $10\%$ corner tail, we also evaluated analytical corner clamps (\textit{Tail Guard}), $6$-step lookahead (\textit{MPC6}), and sub-grid pruning above $95$ zones (\textit{fast\_grid}).
+
+\begin{algorithm}[t]
+  \caption{Per-step control loop of \textit{TwoNodeDispatchPolicy}}
+  \label{alg:twonode}
+  \footnotesize
+  \begin{algorithmic}[1]
+    \Require Observation $o_t$; delayed buffer \texttt{applied}
+    \State Decode zone temps, OAT, water temp, occupancy, clock; replay \texttt{applied[-2]} via Eqs.~\eqref{eq:node_air}--\eqref{eq:node_mass}
+    \State Calibrate $1\dots 6$ zone departures ($70$\,W/person prior); update \textit{Boiler} vs.\ \textit{ASHP} votes
+    \State Compute $q_{90}$ targets $[T_{\mathrm{lo}}, T_{\mathrm{hi}}]$ (with holiday deferral) and select $g_{k,t}^\star \in \mathcal{G}_{504}$ per AHU via Eq.~\eqref{eq:coil_inv}
+    \State Solve pump pressure $\Delta p_{\mathrm{hw},t}$, VAV reheat valves, and seasonal water setpoint $T_{\mathrm{hw,sp},t}$
+    \State Append $(G_{\mathrm{cond}}, T_{\mathrm{sup}}, Q_{\mathrm{coil}}, \mathrm{now\_flag}, T_{m,t})$ to \texttt{applied} and return bounded action
+  \end{algorithmic}
+\end{algorithm}
+
+\subsection{Evaluated RL, SMDP options, World Models, and data engineering}
+\label{sec:rl_wm}
+
+We evaluated four learning families (Appendix~\ref{app:rl_wm_details}):
+(1)~\textbf{Thermal residuals and offline RL:} \textit{ThermalResidualResNet} ($11\mathrm{D}\to 18\mathrm{D}$ causal features; subtracts \texttt{nn\_corr} from RLS targets) and NumPy \textit{OnlineAdaptiveThermalPolicy} ($<2$\,ms, epistemic shrinkage); \textit{TD3+BC}~\citep{fujimoto2021td3bc} (symlog); \textit{Warp-IQL}~\citep{kostrikov2022iql,zaheer2017deepsets,durkan2019nsf,galesloot2026shield} ($0.05$ shield, \textit{CAPS}~\citep{mysore2021caps}, \textit{DAWN}~\citep{ma2026dawn}, $\Delta r_t$, epistemic gating, \textit{wateronly\_tau60}); and $31$D/$35$D \textit{Param-AWR/IQL};
+(2)~\textbf{Hierarchical \textit{SMDP Options PPO}:} \textit{v4/v5} ($1{,}369$ weights, $\gamma_{\mathrm{opt}}=1.0$ curing inter-phase debt, $7$-pt GH, ARX barrier, \textit{Zero-Comfort-Debt Gate});
+(3)~\textbf{World Models and probes:} \textit{ZoneWorldModel+DPC}~\citep{chen2019gnurl}, $H=24$ \textit{HistoryAWRPolicyNet} (\texttt{max+mean})~\citep{wang2024offline}, \textit{Track A GPU Occ}, plus $5$-Ridge AWR and $5$-MLP LCB ($17{,}280$ blocks); and
+(4)~\textbf{Multi-behavior \textit{Proc 7d}:} fixes \texttt{room\_*}/\texttt{ep\_last\_state}/$90\times$ night TD(0) bias, breaks single-base lock (\textit{Crown v6}+\textit{PIDWaterReset}), and runs daytime single-AHU \textit{CoDA}/\textit{VaGraM}~\citep{voelcker2022vagram} ($10$ UED bldgs $\times$ $18$ weathers, $10.13$M samples).

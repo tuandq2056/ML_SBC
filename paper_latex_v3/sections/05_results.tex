@@ -1,0 +1,86 @@
+\section{Experimental results and failure analysis}
+\label{sec:results}
+
+\subsection{Single-node progression and $2^3$ factorial ablation (RQ1)}
+\label{sec:res_rq1}
+
+On \texttt{30x7d}, physical alignment lifts reward from $-12.7423$ to $-12.2830$ (\textit{Arm 5}, $0.00984$ LB, $6/6$ 30d; \texttt{audit.py}: $97.1\%$ Energy+Carbon, \texttt{phoenix\_6} $0.16^\circ\mathrm{C}$ headroom), $-12.2322$ (\textit{Apex v2}, vacancy error $5.0\%\to 0.24\%$/day), and $-12.0703$ (\textit{Crown v4}, $6.70$\,ms). On \texttt{Fold-1 OOF} ($10\times 7\text{d}$, $-9.72266$), $05\text{:}55$ lag alignment adds $+0.01036$ ($4/0$), causal occupancy ($70$\,W/person, 5-guard fuse, SNR $-0.42\to +30.01$) adds $+0.01497$ ($8/0$), and \textit{Crown v6} ($0.00958$ LB) reaches $+0.02503$ ($9/0$, $\mathrm{worst}=0.00000$). Standalone \textit{CleanV3\_Comp2} adds $+0.20419$ (\texttt{18x30d}, $15/18$) and $+0.32619$ (\texttt{ood\_v4}, $10/12$). Table~\ref{tab:factorial} isolates \textit{CleanV3} on \texttt{30x30d}: \textit{H4} contributes $+12.465\times 10^{-6}$ ($95.5\%$, $5/25/0$), and \textit{H3+H4} hits $0.00664713$ ($0.00957$ LB; $+1.507\times 10^{-6}$ interaction lacks CIs).
+
+\begin{table}[t]
+  \caption{$2^3$ factorial ablation of \textit{CleanV3}$\times$\textit{Crown} on \texttt{30x30d} ($259{,}200$ steps/branch), referenced to \texttt{00\_base6} (\textit{OccRelax6}).}
+  \label{tab:factorial}
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{p{1.65cm}p{2.95cm}cp{2.85cm}cc}
+    \toprule
+    Branch & Configuration & Mean $J_{30\mathrm{d}}$ ($\downarrow$) & $\Delta J_{\mathrm{gain}}$ vs.\ ref.\ ($\times 10^{-6}\uparrow$) & W / T / L & Public LB ($\downarrow$) \\
+    \midrule
+    \texttt{00\_base\_v6} & \textit{Crown v6} ($3.0$\,K) & $0.0066620636$ & $-1.882$ ($+124.14$\,kWh) & $0/23/7$ & $0.00958$ \\
+    \texttt{00\_base6} & \textit{OccRelax6} ($6.0$\,K) & $0.0066601819$ & $0.000$ (ref.) & -- & -- \\
+    \texttt{02\_h1} & $+$ Multi-occ.\ (\textit{H1}) & $0.0066611398$ & $-0.958$ & $4/20/6$ & -- \\
+    \texttt{05\_h3} & $+$ Flow return (\textit{H3}) & $0.0066610975$ & $-0.916$ & $5/18/7$ & -- \\
+    \texttt{06\_h4} & $+$ Preheat $<-5^\circ\mathrm{C}$ (\textit{H4}) & $0.0066477174$ & $+12.465$ ($95.5\%$) & $5/25/0$ & -- \\
+    \texttt{03\_h13} & $+$ \textit{H1} $+$ \textit{H3} & $0.0066619866$ & $-1.805$ & $6/14/10$ & -- \\
+    \texttt{04\_h14} & $+$ \textit{H1} $+$ \textit{H4} & $0.0066494193$ & $+10.763$ & $8/18/4$ & $0.00959$ \\
+    \texttt{08\_full3} & $+$ \textit{H1}+\textit{H3}+\textit{H4} ($3.0$\,K) & $0.0066499409$ & $+10.241$ & $7/16/7$ & $0.00959$ \\
+    \texttt{01\_full6} & $+$ \textit{H1}+\textit{H3}+\textit{H4} ($6.0$\,K) & $0.0066480194$ & $+12.163$ & $9/17/4$ & \textbf{0.00957} \\
+    \texttt{07\_h34} & $+$ \textit{H3} $+$ \textit{H4} ($6.0$\,K) & \textbf{0.0066471258} & \textbf{+13.056} & \textbf{5/25/0} & \textbf{0.00957} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Two-node 3D dispatch, LOO audit, and analytical/ML probes (RQ2)}
+\label{sec:res_rq2}
+
+Table~\ref{tab:twonode_results} compares \textit{TwoNodeDispatchPolicy} ($0.00931$ LB; absolute Dev $\mathrm{Mean}\;R = -71.23832$, $\mathrm{Cmf} = -1.3308$; OOD $\mathrm{Mean}\;R = -55.84848$, $\mathrm{Cmf} = -2.1862$) and its analytical/ML extensions across $30$-day CRN suites. Relative to \textit{Crown v6}, \textit{TwoNodeDispatchPolicy} gains $+1.20860$ on \texttt{18x30d} ($18/18$ wins; positive in all four weeks: $[+0.436, +0.377, +0.170, +0.225]$) at $2.678$\,ms/step, and $+0.76694$ ($11/12$) on \texttt{ood\_v4} ($4.332$\,ms/step). Against \textit{CleanV3\_Comp2}, it gains $+1.00441$ ($17/18$) on \texttt{18x30d} and $+0.47583$ ($11/12$) on \texttt{ood\_v4}. Appendix~\ref{app:twonode_extra} reports the full $144$-container leave-one-out ablation: the inherited 3D grid ($-54.48151$) and 2-node mass ($-9.65071$) provide the core structure, while every team upgrade contributes positively, led by occupancy sensing ($-0.89175$) and $q_{90}$ lead scaling ($-0.15632$, preventing $-1.7956$ over-heating on \texttt{fairbanks\_2}).
+
+\begin{table}[t]
+  \caption{30-day CRN comparison of \textit{TwoNodeDispatchPolicy} (Dev $\mathrm{Mean}\;R = -71.23832$; OOD $\mathrm{Mean}\;R = -55.84848$, $\mathrm{Mean}\;\mathrm{Cmf} = -2.1862$), analytical guards, and ML wrappers across \texttt{18x30d} and \texttt{ood\_v4}.}
+  \label{tab:twonode_results}
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{p{4.0cm}cccc}
+    \toprule
+    Comparison / Variant & \texttt{18x30d Dev} ($\Delta R_{\mathrm{ep}}\uparrow$) & W/T/L Dev & \texttt{12x30d OOD} ($\Delta R_{\mathrm{ep}}\uparrow$) & W/T/L OOD \\
+    \midrule
+    \textit{TwoNode} vs.\ \textit{Crown v6} & $+1.20860$ ($2.68$\,ms) & $18/0/0$ & $+0.76694$ ($4.33$\,ms) & $11/0/1$ \\
+    \textit{TwoNode} vs.\ \textit{CleanV3\_Comp2} & $+1.00441$ & $17/0/1$ & $+0.47583$ & $11/0/1$ \\
+    \midrule
+    \textit{Tail Guard} (\textit{T\_d16}, vs.\ \textit{TwoNode}) & $-0.24507$ & $0/13/5$ & $-0.18427$ & $3/4/5$ \\
+    \textit{MPC6} (\textit{M6\_k6\_tight}, vs.\ \textit{TwoNode}) & $+0.00475$ & $6/5/7$ & $-0.12171$ ($>5$\,ms) & $2/1/9$ \\
+    \textit{RL\_AWR\_g08} (vs.\ \textit{TwoNode}) & $+0.00000$ ($4.40$\,ms) & $0/18/0$ & $+0.00005$ ($6.76$\,ms) & $2/10/0$ \\
+    \textit{WM\_MLP\_k05} (vs.\ \textit{TwoNode}) & $-0.01082$ ($4.71$\,ms) & $0/0/18$ & $-0.00851$ ($7.81$\,ms) & $2/0/10$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The sole OOD loss of \textit{TwoNodeDispatchPolicy} (\texttt{denver\_1}: base $R=-66.145$, $\mathrm{Cmf}=-21.536$; $-4.158$ vs.\ \textit{CleanV3}) occurs where $q_{90}$ leaves $10\%$ corner rooms cooling to $-8.7^\circ\mathrm{C}$ on weekends. Direct \textit{Tail Guard} clamps rescue \texttt{denver\_1} ($+1.900$ to $+3.033$) but lose overall ($-0.184$ to $-5.355$) by heating $90\%$ comfortable rooms via \texttt{MIN\_DAMPER = 0.05}, while \textit{MPC6} fails to generalize to OOD ($-0.12171$).
+
+\subsection{Limits of evaluated RL/World Models and 7d-to-30d reversals (RQ3--RQ4)}
+\label{sec:res_rq3}
+
+Table~\ref{tab:negative} catalogs tested learning failures and reversals (Appendix~\ref{app:rl_wm_details}). Pre-patch, \textit{ThermalResidualResNet} reaches $-4.9062$ ($0.00997$ LB, $6/6$; $-32.22\%$ \textit{Data V3} MAE) and \textit{Wave 2b--7b} (\textit{Warp-IQL}: $0.05$ shield, \textit{DAWN} $77\times$, $\Delta r$, \textit{wateronly\_tau60}) reaches $-4.8778$ ($17/13/0$, $6/6$ 30d), vs.\ \textit{TD3+BC} ($-19.8996$). Post-patch, \textit{31D Param-AWR} ($27/30$, $-12.6006$) and \textit{35D Param-IQL} ($+0.0157$ on \textit{Arm 5}) stall from \texttt{arm0}-to-\textit{Arm 5} tank shift ($338.5\to 326.3$\,K); \textit{SMDP v5} ($1{,}369$ weights) hits $-9.6949$ ($8/2$ 7d) but drops LB ($0.00958\to 0.00960$); \textit{ZoneWorldModel+DPC} falls to $-399.641$ (\texttt{fairbanks\_2}), whereas \textit{Near-Opt V3} ($H=24$ \texttt{max+mean}) lifts \textit{HistoryAWR} on \texttt{denver\_3} from $-40.260$ to $-15.763$ ($>2.2\times$ DPC, $r=0.8763$). Loose \textit{5-MLP LCB} loses $0/0/18$ ($\mathrm{LOBO}\;r=0.298$), and our $226$-run audit (Appendix~\ref{app:audits}) catches \texttt{occ\_min\_samples} $=4$ ($+28.69\text{e-}6\to +1.13\text{e-}6$, $25.4\times$ shrinkage).
+
+\begin{table}[t]
+  \caption{Summary of negative results, 7-day-to-30-day reversals, and diagnosed root causes.}
+  \label{tab:negative}
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{p{2.9cm}p{2.7cm}p{3.0cm}p{3.8cm}}
+    \toprule
+    Experiment & Initial Signal & Reversal / Final Outcome & Diagnosed Root Cause \\
+    \midrule
+    \textit{TD3+BC symlog} & Raw offline RL & $-19.8996$ ($4\times$ worse) & $Q$-extrapolation; \texttt{symlog} hides comfort cliff \\
+    \textit{AHU-IQL} (\textit{Data V3}) & $+0.0195$ (7d, $21/30$) & \texttt{fairbanks} $-1.6875$ & \texttt{arm0}-to-\textit{Arm 5} tank shift ($338.5\to 326.3$\,K) \\
+    \textit{SMDP v4 / v5} & $-9.6949$ ($8/2$ 7d OOF) & LB $0.00960 > 0.00958$ & Inter-phase debt ($-0.1716$); Week-1 RLS overfit \\
+    \textit{ModeStep / DeepFreeze} & $+0.00977$ / $+0.0241$ 7d & LB $0.00960$ / \texttt{B1} $-0.131$ & $92.8\%$ \texttt{B1} outlier / $+0.200$ gas vs.\ $+0.068$ cmf \\
+    \textit{ZoneWorldModel+DPC} & $12$-step $0.1958^\circ\mathrm{C}$ & Online \textbf{-399.641} & $10$--$29\times$ coarser error + \texttt{mean-pool} \\
+    \textit{Track A GPU Occ} & Trained on dev & \texttt{denver\_4} $-8.728$ OOD & Overfit to training building ranges \\
+    \textit{5-MLP Residual LCB} & Train $r = 0.761$ & Tight ties; loose $0/0/18$ & $\mathrm{LOBO}\;r = 0.298$ fails over 2-node grid \\
+    \textit{occ\_min\_samples=4} & $+28.69\text{e-}6$ (7d) & $+1.13\text{e-}6$ ($6$ L on 30d) & $25.4\times$ shrinkage from sparse calibration \\
+    \bottomrule
+  \end{tabular}
+\end{table}

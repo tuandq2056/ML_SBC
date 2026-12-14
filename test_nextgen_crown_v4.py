@@ -503,8 +503,8 @@ def test_single_thread_omp1_latency_under_10ms_per_step():
 # 7. Standalone Submission & GPU PPO Notebook Verification
 # ---------------------------------------------------------------------------
 def test_crown_v4_notebooks_ast_metadata_zero_torch_and_extraction():
-    sub_nb_path = ROOT / "submit_nextgen_crown_v4_inference_only.ipynb"
-    trn_nb_path = ROOT / "run_hierarchical_ppo_kaggle.ipynb"
+    sub_nb_path = ROOT / "notebooks" / "03_nextgen_and_smdp" / "submit_nextgen_crown_v4_inference_only.ipynb"
+    trn_nb_path = ROOT / "notebooks" / "03_nextgen_and_smdp" / "run_hierarchical_ppo_kaggle.ipynb"
     assert sub_nb_path.exists() and trn_nb_path.exists()
 
     # 1. Standalone submission notebook
@@ -583,7 +583,7 @@ def test_crown_v4_notebooks_ast_metadata_zero_torch_and_extraction():
     assert "split_mode='building_fold'" in trn_cell2
 
     # 3. Unified Snapshot & Ablation verification notebook
-    ver_nb_path = ROOT / "verify_crown_v4_and_rl_snapshots_kaggle.ipynb"
+    ver_nb_path = ROOT / "notebooks" / "03_nextgen_and_smdp" / "verify_crown_v4_and_rl_snapshots_kaggle.ipynb"
     assert ver_nb_path.exists()
     ver_nb = json.loads(ver_nb_path.read_text(encoding="utf-8"))
     ver_kmeta = ver_nb["metadata"]["kaggle"]
@@ -772,8 +772,8 @@ def test_crown_v6_smdp_v5_parity_and_auto_embedded_submit_notebook(env_and_meta)
         obs, _, _, _, _ = env.step(a_b)
 
     # Verify 1-to-1 hyperparameter parity between v5 and v6 Kaggle train notebooks
-    nb_v5 = json.loads((ROOT / "run_hierarchical_ppo_crown_v5_kaggle.ipynb").read_text(encoding="utf-8"))
-    nb_v6 = json.loads((ROOT / "run_hierarchical_ppo_crown_v6_kaggle.ipynb").read_text(encoding="utf-8"))
+    nb_v5 = json.loads((ROOT / "notebooks" / "03_nextgen_and_smdp" / "run_hierarchical_ppo_crown_v5_kaggle.ipynb").read_text(encoding="utf-8"))
+    nb_v6 = json.loads((ROOT / "notebooks" / "03_nextgen_and_smdp" / "run_hierarchical_ppo_crown_v6_kaggle.ipynb").read_text(encoding="utf-8"))
     c2_v5 = "".join([c for c in nb_v5["cells"] if c["cell_type"] == "code"][1]["source"])
     c2_v6 = "".join([c for c in nb_v6["cells"] if c["cell_type"] == "code"][1]["source"])
     for tok in (

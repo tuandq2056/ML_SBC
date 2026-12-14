@@ -47,3 +47,14 @@ smart_buildings/test_scenarios/
 data_v2_out/
 data_v3_out/
 
+
+# Local study/review markdowns & scratch archives/data
+docs/DATA_EVOLUTION_DEEP_INSIGHTS.md
+docs/GIT_FULL_103_COMMITS_AUDIT.md
+docs/MASTER_CONVERSATION_PLAYBOOK.md
+docs/MODEL_EVOLUTION_DEEP_INSIGHTS.md
+docs/PAPER_WRITING_EVIDENCE_DOSSIER.md
+docs/SESSION_INSIGHTS_DETAILED.md
+wm_lab/data/
+archive/
+paper_harness/artifacts/paper_neurips_2026_vi.tex

@@ -1,0 +1,173 @@
+\section{Two-node LOO decomposition}
+\label{app:twonode_extra}
+
+Table~\ref{tab:twonode_loo} reports the full $144$-container leave-one-out ablation of \textit{TwoNodeDispatchPolicy} on \texttt{18x30d}.
+
+\begin{table}[h]
+  \caption{$144$-container leave-one-out ablation on \texttt{18x30d}. Negative $\Delta R_{\mathrm{ep}} = R_{\mathrm{ep}}(\mathrm{ablated}) - R_{\mathrm{ep}}(\mathrm{full})$ indicates performance loss when removing a component.}
+  \label{tab:twonode_loo}
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{llcccc}
+    \toprule
+    Variant & Provenance & Mean $R_{\mathrm{ep}}$ ($\uparrow$) & $\Delta R_{\mathrm{ep}}$ vs.\ Full ($\uparrow$) & Mean Cmf ($\uparrow$) & W / T / L \\
+    \midrule
+    \textit{Full TwoNode} & Inherited + 6 upgrades & $-71.23832$ & $0.00000$ & $-1.3308$ & -- \\
+    \textit{No\_3DPressure} ($2000$\,Pa fixed) & Inherited (\textit{nmindui}) & $-125.71983$ & $-54.48151$ & $-2.0638$ & $0/0/18$ \\
+    \textit{No\_TwoNodeMass} (1-node air) & Inherited (\textit{nmindui}) & $-80.88903$ & $-9.65071$ & $-9.8797$ & $0/0/18$ \\
+    \textit{No\_OccSense} & Team integration & $-72.13007$ & $-0.89175$ & $-1.4211$ & $0/0/18$ \\
+    \textit{No\_Q90UseMax} ($\max$ lead) & Team integration & $-71.39464$ & $-0.15632$ & $-1.0735$ & $2/4/12$ \\
+    \textit{Occ\_Moved1\_Only} & Team integration & $-71.27216$ & $-0.03384$ & $-1.3894$ & $9/3/6$ \\
+    \textit{No\_WarmIdle310} & Team integration & $-71.25089$ & $-0.01257$ & $-1.3308$ & $0/10/8$ \\
+    \textit{No\_Piecewise5K} & Team integration & $-71.24894$ & $-0.01062$ & $-1.3240$ & $4/0/14$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Four-gate dataset audit and parameter provenance}
+\label{app:audits}
+
+Table~\ref{tab:four_gate} summarizes the four-gate audit of \textit{Proc 7d} (stored as \texttt{sota\_proc\_7d.npz} in the artifact archive), and Table~\ref{tab:param_audit} classifies controller parameters into four provenance categories from our $226$-run CRN audit ($136$ on \texttt{7d-canary8} and $90$ on \texttt{30x30d}).
+
+\begin{table}[h]
+  \caption{Four-gate legitimacy audit results for \textit{Proc 7d} (\texttt{all\_passed = True}).}
+  \label{tab:four_gate}
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{p{2.5cm}p{4.3cm}p{5.8cm}}
+    \toprule
+    Audit Gate & Verification Check & Measured Value (Threshold) \\
+    \midrule
+    \textbf{Gate 1: Integrity} & Finite values; comfort/temp schema alignment & \texttt{max\_cmf\_err} $= 4.77\text{e-}7$; \texttt{max\_temp\_err} $= 0.0$ \\
+    \textbf{Gate 2: CoDA \& Regret} & Collinearity; targeted AHU response; regret spread & $\mathrm{VIF}_{\max} = 1.585$ ($<2.0$); target $\Delta T = 0.1653^\circ\mathrm{C}$; $100.0\%$ near-opt; $\mathrm{mean}\;\delta_\tau = 0.0245$; $0.0\%$ collapsed \\
+    \textbf{Gate 3: Zero Leakage} & Overlap with dev buildings, weather, or tuned bases & Building, weather, and behavior overlap $= \emptyset$ \\
+    \textbf{Gate 4: Pure OOD} & Held-out dev dynamics error \& Bellman $Q$ ranking & $\Delta T$ MAE $= 0.0445^\circ\mathrm{C}$; Eng MAE $= 0.00598$; \texttt{bellman\_q\_rank\_acc} $= 1.0$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table}[h]
+  \caption{Four-label parameter provenance audit across \textit{Crown} and \textit{TwoNodeDispatchPolicy}.}
+  \label{tab:param_audit}
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{p{3.3cm}p{3.9cm}p{5.4cm}}
+    \toprule
+    Audit Category & Parameter / Group & Rationale / Measured Evidence \\
+    \midrule
+    \textbf{[Physics/Simulator]} & $\Delta t = 300$\,s, $35/36$ cap, $5.0$\,K curve, TOU, $310$\,K floor & Read from simulator step, reward curve, or actuator bounds \\
+    \textbf{[Ablated 30d]} & \texttt{occ\_release\_cold\_k=6.0}, \texttt{occ\_min\_samples=8}, \textit{H4} $-5^\circ\mathrm{C}$, 3D grid, 2nd node & Locked via $30$-day CRN extrema ($6.0$\,K V-minimum, $8$ vs.\ $4$ shrink $25.4\times$) and $144$ LOO ($-54.48$, $-9.65$) \\
+    \textbf{[Ablated 7d-canary8]} & $1.65$\,h lead, $180$\,kW prior, $0.92$ safety, $3.5$\,h cap, $8.0^\circ\mathrm{C}$ \textit{H1b} & V-shaped optima on $136$ 7d CRN runs; requires 30d extension (noted in Limitations) \\
+    \textbf{[Inherited]} & Base NLMS learning rates & Kept unchanged from public \textit{HeatBalanceDispatchPolicy} \\
+    \textbf{[Heuristic -- Needs Ablation]} & $70$\,W/person prior, $14$ SAT, $4$ recirc, $-7/+10.5$\,K, $-0.55$\,K/step ASHP, $C_{\mathrm{tot}}$ & Controller priors lacking multi-level 30d CRN sweeps ($70$\,W/person is calibrated online) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table}[h]
+  \caption{Measured extrema from the $226$-run Modal CRN parameter audit ($136$ on \texttt{7d-canary8}, base $J=0.0106785$; $90$ on \texttt{30x30d}, base $J=0.0066625$; $\Delta J_{\mathrm{gain}} > 0$ is better).}
+  \label{tab:crn_226_summary}
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{llp{5.8cm}c}
+    \toprule
+    Suite (Runs) & Audited Parameter & Tested Neighbors ($\Delta J_{\mathrm{gain}} \times 10^{-6}$, W/T/L) & Selected Value \\
+    \midrule
+    \texttt{7d-canary8} ($136$) & \texttt{y\_coldstart\_min\_lead\_h} & $1.25$\,h ($-22.564$, $0/6/2$); $2.00$\,h ($-10.757$, $0/6/2$) & $1.65$\,h \\
+    \texttt{7d-canary8} ($136$) & \texttt{y\_coldstart\_plant\_w} & $140$\,kW ($-19.913$, $0/6/2$); $220$\,kW ($-9.391$, $1/5/2$) & $180$\,kW \\
+    \texttt{7d-canary8} ($136$) & \texttt{y\_safety} & $0.88$ ($-1.267$, $0/7/1$); $0.96$ ($-4.389$, $0/7/1$) & $0.92$ \\
+    \texttt{7d-canary8} ($136$) & \texttt{y\_max\_lead\_hours} & $3.0$\,h ($+0.106$, $1/6/1$); $4.5$\,h ($0.000$, $0/8/0$) & $3.5$\,h \\
+    \texttt{7d-canary8} ($136$) & \texttt{deepfreeze\_precharge\_oat\_c} & $-10^\circ\mathrm{C}$ ($-10.244$, $0/6/2$); $0^\circ\mathrm{C}$ ($+0.031$, $1/7/0$) & $-5.0^\circ\mathrm{C}$ \\
+    \texttt{7d-canary8} ($136$) & \texttt{final\_step\_oat\_c} (\textit{H1b}) & $4^\circ\mathrm{C}$ ($-2.688$, $0/6/2$); $12^\circ\mathrm{C}$ ($-0.351$, $1/6/1$) & $8.0^\circ\mathrm{C}$ \\
+    \texttt{7d-canary8} ($136$) & \texttt{occ\_min\_samples} & $4$ ($+28.690$, $7/1/0$); $6$ ($+2.429$, $3/4/1$) & $8$ (see 30d) \\
+    \texttt{30x30d} ($90$) & \texttt{occ\_release\_cold\_k} & $3.0$\,K ($0.000$); $6.0$\,K ($+1.882$, $7/23/0$); $8.0$\,K ($+1.021$, $6/20/4$) & $6.0$\,K \\
+    \texttt{30x30d} ($90$) & \texttt{occ\_min\_samples} ($4$ vs.\ $8$) & $4$ shrinks $25.4\times$ to $+1.128$ ($18/6/6$, $6$ losses) & $8$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Extended learning diagnostics, base-policy coupling, and white-box audits}
+\label{app:rl_wm_details}
+
+This appendix records the full empirical insights from our supervised thermal residual nets, safe offline RL waves, hierarchical SMDP controllers, World Model/AWR benchmarks, and dataset-coupling diagnostics summarized in Sections~\ref{sec:method}--\ref{sec:results}.
+
+\begin{table}[h]
+  \caption{Summary of learning, probing, and white-box diagnostic milestones not shown in full in the main tables.}
+  \label{tab:rl_wm_extended}
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{p{2.9cm}p{2.2cm}p{3.9cm}p{3.6cm}}
+    \toprule
+    Component / Study & Dataset / Suite & Measured Performance & Key Insight \\
+    \midrule
+    \textit{ThermalResidualResNet} ($11$D, \textit{Wave 1}) & \textit{Data V1} ($864$s) & $-5.0692\to -4.9062$ ($+0.1630$, $6/6$ bldgs, $0.00997$ LB) & Subtracting \texttt{nn\_corr} from RLS target avoids double-counting \\
+    \textit{ThermalResidualResNet} ($18$D, no \texttt{zone\_ua}) & \textit{Data V3} ($18$ bldgs) & $-32.22\%$ Val MAE ($-44.70\%$ peak); $+0.1918$ OOF; $+0.0961$ ($4/4$ blind) & Removing static \texttt{zone\_ua\_norm} cures \textit{Data V2} $-58\%$ OOD drop \\
+    \textit{OnlineAdaptiveThermal} & CPU benchmark & $1.56$--$2.69$\,ms/step; $18/18$ unit tests pass & $24$h sliding buffer + epistemic shrinkage ($\mathrm{MSE}_{\mathrm{nn}}>1.2\times$) \\
+    \textit{Wave 2b--7b} (\textit{Warp-IQL}) & \textit{Data V2} & $-4.9018$ (\textit{DAWN}) $\to -4.8891$ ($\Delta r$) $\to -4.8778$ ($17/13/0$) & $0.05$ shield cuts tail $8.7\times$; $\Delta r$ removes $99.58\%$ weather var \\
+    \textit{Run 10b} ($31$D \textit{Param-AWR}) & \textit{Data V3} ($2016$s) & $-12.6006$ ($+0.1417$ vs.\ old base, $27/30$ wins) & Parametric hyper-RL beats post-hoc AHU tweaks on \texttt{arm0} \\
+    \textit{NextGen RL v3} ($35$D) & \textit{Data V3} $\to$ \textit{Arm 5} & \textit{Param-IQL} $+0.0157$ ($0.00984$ LB); \textit{AHU-IQL} $-1.6875$ & \texttt{arm0} ($338.5$\,K) $\to$ \textit{Arm 5} ($326.3$\,K) shift breaks AHU Q-values \\
+    \textit{Crown v6} white-box (\texttt{audit.py}) & $30\times 7$d & $97.1\%$--$97.3\%$ Energy+Carbon; \texttt{phoenix\_6} $0.16^\circ\mathrm{C}$ headroom & Explains why band-relaxing RL hits $3.9\times$ comfort cliff \\
+    \textit{CleanV3\_Comp2} (standalone) & \texttt{18x30d} / \texttt{ood\_v4} & $+0.20419$ ($15/18$ Dev); $+0.32619$ ($10/12$ OOD, $4/4$ wks) & Lag-aligned \texttt{applied[-2]} ($r=1.0$) + flow return + \textit{H4} \\
+    \textit{HistoryAWRPolicyNet} ($H=24$) & \textit{Near-Opt V3} & RTG MAE $0.1307\to 0.1108$; Pearson $0.7980\to 0.8763$; \texttt{denver\_3} $-15.763$ & Fixes TD(0) $90\times$ night bias \& beats DPC ($-35.589$); lacks hot-fold coverage \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Base-policy distribution coupling and the evolution from \textit{Data V1} to \textit{Proc 7d}.}
+Early datasets (\textit{Data V1}--\textit{V3}) served two base-coupled goals: training \textit{ThermalResidualResNet} on the RLS prediction errors of \textit{EmptyDayConsistentPolicy} (\texttt{arm0}) and computing variance-reduced counterfactuals $\Delta r = r_n - r_{\mathrm{anc}}$. \textit{Data V2} (\texttt{collect\_data\_v2.py}) revealed that Days 3--7 incur $1.14\times$ higher per-step loss than Days 0--3 (\texttt{B1/fairbanks\_1} jumps $2.74\times$/step), with $31.2\%$ of loss concentrated in $05\text{:}00$--$07\text{:}00$ morning starts and $17.1\%$ in unoccupied active hours caused by $72$\,h $345$\,K water holds. Adding static \texttt{zone\_ua\_norm} over only six buildings in \textit{Data V2} caused a $58\%$ generalization drop on blind \textit{minneapolis} holdouts ($+0.1697\to +0.0769$), which \textit{Data V3} (\texttt{collect\_data\_v3.py}) resolved using $12$ synthetic buildings and $18$ dynamic features ($+0.0961$, $4/4$ wins). However, \textit{Data V3} remained tightly clustered around \texttt{arm0} ($90.5\%$ of rollouts had regret ratio $\delta_\tau < 0.03$, only $4.8\%$ in $[0.03, 0.35]$, and $1$\,h night blocks reached $\delta_\tau = +127{,}926$), causing distribution shift when deployed on \textit{Arm 5} ($326.27$\,K vs.\ $338.54$\,K average water temperature). \textit{Near-Optimal V3} (\texttt{wm\_lab/collect\_near\_optimal.py}) resolved the \texttt{room\_*} lookup bug ($1.2470\to 1.19\times 10^{-7}$), \texttt{ep\_last\_state}/\texttt{water\_press\_cmd} mismatch ($6.4805^\circ\mathrm{C}\to 0.0^\circ\mathrm{C}$), and $90\times$ night-idle TD(0) weighting via \texttt{Bernoulli}+OU ($\rho=0.80$) noise, while \textit{Proc 7d} (\texttt{wm\_lab/collect\_sota\_data.py}, \texttt{run\_sota\_kaggle.ipynb}) finally eliminated both building-set and single-base lock-in using $10$ unseen procedural buildings, $18$ held-out weather strips, and multi-behavior rollouts (\textit{Crown v6} + \textit{PIDWaterReset}).
+
+\paragraph{Artifact and notebook cross-reference.}
+Submitted notebooks and code modules map directly to the reported names: \texttt{collect\_and\_profile.ipynb} (\textit{Data V1}), \texttt{collect\_data\_v2.py} (\textit{Data V2}), \texttt{collect\_data\_v3.py} (\textit{Data V3}), \texttt{wm\_lab/collect\_near\_optimal.py} (\textit{Near-Opt V3}), \texttt{wm\_lab/collect\_sota\_data.py} / \texttt{run\_sota\_kaggle.ipynb} (\textit{Proc 7d}), \texttt{thermal\_residual\_net.py} (\textit{ThermalResidualResNet}), \texttt{warp\_resip.py} (\textit{Warp-IQL}), \texttt{online\_adaptive\_policy.py} (\textit{OnlineAdaptiveThermalPolicy}), \texttt{run\_smooth\_base\_parameter\_awr\_v3.ipynb} (\textit{Run 10b}), \texttt{nextgen\_rl\_v3.py} (\textit{NextGen RL v3}), \texttt{hierarchical\_residual\_ppo.py} (\textit{SMDP v4/v5}), \texttt{wm\_lab/dpc\_policy.py} / \texttt{validate\_dataset\_v3.py} (\textit{ZoneWorldModel+DPC} / \textit{HistoryAWRPolicyNet}), and \texttt{experiment\_logs/exp\_dual\_track\_20261212/} (\textit{TwoNodeDispatchPolicy}).
+
+\section{Chronological milestones and provenance attribution}
+\label{app:milestones}
+
+Tables~\ref{tab:milestones} and~\ref{tab:provenance} summarize all development milestones and separate inherited public foundations from Group 16 contributions.
+
+\begin{table}[h]
+  \caption{Chronological development milestones across all project tracks.}
+  \label{tab:milestones}
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{p{1.2cm}p{2.0cm}p{3.4cm}p{3.8cm}c}
+    \toprule
+    ID & Track & Representative Version & Primary Internal Benchmark & Public LB ($\downarrow$) \\
+    \midrule
+    M01 & Baseline & Patched starter baseline & \texttt{30x7d}: $-12.7423$ ($6\times 30\text{d}: -74.5880$) & $\sim 0.01000$ \\
+    M02--M08 & Offline RL & \textit{ThermalResNet}, \textit{Warp-IQL}, \textit{wateronly\_tau60} & Old 7d scale: $-4.9062 \to -4.8778$ ($6/6$ 30d) & $0.00997$ \\
+    M03 & Negative RL & \textit{TD3+BC symlog} & Old 3-Fold 7d: $-19.8996$ ($4\times$ collapse) & -- \\
+    M10--M13 & Grey-Box & \textit{Arm 5} $\to$ \textit{Apex v2} $\to$ \textit{Crown v4} & \texttt{30x7d}: $-12.2830 \to -12.0703$ ($6.70$\,ms) & $0.00984 \to 0.00971$ \\
+    M15--M16 & Grey-Box & \textit{Crown v5} (\textit{H1b}) $\to$ \textit{Crown v6} (\textit{OccSense}) & Fold-1 7d: $-9.6974$ ($+0.0252$, $9/1/0$) & $0.00958$ \\
+    M17--M19 & SMDP RL & \textit{SMDP v5} (\textit{7-pt GH}), \textit{ModeStep} & Fold-1 7d: $-9.6949$ ($8\text{W}/2\text{L}$); LB drops & $0.00959$--$0.00960$ \\
+    M20 & World Model & \textit{ZoneWorldModel + DPC} & Online \texttt{fairbanks\_2}: $-399.641$ & -- \\
+    M20b & World Model & \textit{HistoryAWRPolicyNet} ($H=24$, \textit{Near-Opt V3}) & \texttt{denver\_3}: $-15.763$ (Pearson $0.8763$) & -- \\
+    M23--M27 & $2^3$ Factorial & \textit{CleanV3\_Comp2}, \textit{01\_full6}, \textit{07\_h34} & \texttt{30x30d} $J = 0.0066471$ ($5\text{W}/25\text{T}/0\text{L}$) & \textbf{0.00957} \\
+    M28 & Proc Data & \textit{Proc 7d} ($10.13$M UED) & 4/4 Gates PASS; OOD MAE $0.0445^\circ\mathrm{C}$ & -- \\
+    M29 & 2-Node 3D & \textit{TwoNodeDispatchPolicy} & $18/18$ Dev ($+1.209$); $11/12$ OOD ($2.68$\,ms) & \textbf{0.00931} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table}[h]
+  \caption{Provenance split between inherited public codebases and Group 16 contributions.}
+  \label{tab:provenance}
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{p{3.0cm}p{2.2cm}p{3.4cm}p{3.8cm}}
+    \toprule
+    Component & Classification & Public Base / Literature & Team Engineering \& Verification \\
+    \midrule
+    Simulator \& Solver Fixes & Inherited + Patch & \textit{smart\_buildings}; PRs by \textit{thinhngo-x}, \textit{Elias Shieh}, \textit{StnCsn} & Integrated energy-balance patches; added \texttt{\_collect\_superlu\_memo} for CRN branching \\
+    Grey-Box \textit{Crown} \& \textit{CleanV3} & Team-built & 2R2C~\citep{bacher2011identifying}, ASHRAE 36~\citep{ashrae2021}, starter calendars & Built \textit{Arm 5}, Poisson vacancy, \textit{CtrlY}, causal occupancy ($70$\,W/person prior), \textit{H1/H3/H4}, $226$ CRN audits \\
+    \textit{TwoNodeDispatchPolicy} & Public frame + 6 upgrades & 2-node NLMS + 3D grid from \textit{HeatBalanceDispatchPolicy} (\textit{nmindui}) & Standalone NumPy reimplementation adding TOU/Carbon/pump, \textit{Boiler/ASHP}, $1\dots 6$ occ., $q_{90}$, $144$ LOO \\
+    RL, \textit{SMDP}, World Models \& Data & Team implementation & IQL, AWR, DeepSets, NSF, CAPS, SMDP, Gnu-RL, VaGraM, \citet{wang2024offline} & Built \textit{ThermalResNet}, \textit{Wave 1--7b}, \textit{OnlineAdaptive}, \textit{SMDP v4/v5}, \textit{wm\_lab}, $17{,}280$ probes, $10.13$M \textit{Proc 7d} \\
+    \bottomrule
+  \end{tabular}
+\end{table}

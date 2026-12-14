@@ -1,0 +1,18 @@
+\section{Discussion, limitations, and future work}
+\label{sec:discussion}
+
+Across our $30$-day Dev and unseen OOD suites, lightweight online two-node estimation ($0.004$--$0.011^\circ\mathrm{C}$ error) paired with closed-form grid dispatch outperforms the evaluated neural World Model and unshielded RL variants, while uncertainty-gated two-node RL wrappers (\textit{RL\_AWR\_g08}) tie or remain within $+0.00005$ of the two-node baseline. Tested RL and neural World Model baselines suffered from distinct failure modes: $Q$-extrapolation, base-policy distribution coupling, or Week-1 transient overfitting in RL, and $10$--$29\times$ larger static prediction errors plus spatial pooling blind spots in \textit{ZoneWorldModel+DPC} (detailed in Appendix~\ref{app:rl_wm_details}).
+
+\paragraph{Limitations.}
+We note four concrete limitations:
+(1)~\textbf{No direct 30-day CRN run against raw \textit{nmindui}:} the raw \textit{HeatBalanceDispatchPolicy} notebook is not stored in this repository, so attribution relies on our $144$-container LOO decomposition (showing the inherited 3D grid and 2-node mass provide the dominant baseline structure) and Public LB snapshots ($0.00953 \to 0.00931$);
+(2)~\textbf{Non-uniform RL comparison and deferred \textit{Proc 7d}:} \textit{Wave 0--7b} used the pre-patch simulator, and the clean $10.13$M-sample \textit{Proc 7d} dataset has not yet trained a control policy, so our findings apply strictly to the tested RL/WM pipelines rather than RL in general;
+(3)~\textbf{Unmerged fast grid pruning:} \textit{fast\_grid} is not yet merged into the main \textit{TwoNodeDispatchPolicy} release, leaving two large OOD buildings above $5.0$\,ms/step (\texttt{atlanta\_4} $5.643$\,ms, \texttt{singapore\_2} $5.315$\,ms);
+(4)~\textbf{7-day-only parameter subset and missing CIs:} five \textit{Crown} parameters remain ablated only on $7$-day canaries, and small factorial interactions ($+1.507\times 10^{-6}$) lack bootstrap confidence intervals.
+
+\paragraph{Future work.}
+Next steps are to train a $24$-step history value critic $V_\phi(s)$ on \textit{Proc 7d} as terminal cost inside the $504$-point grid and merge \textit{fast\_grid} into \textit{TwoNodeDispatchPolicy} for strict sub-$5$\,ms/step latency on large buildings.
+
+\begin{ack}
+Conducted for the Machine Learning course (\texttt{INT3405E2\_\_\_ML\_TNP}, Group 16; code and logs at \url{https://github.com/tuandq2056/ML_SBC}) with equal contributions from Dinh Quang Tuan (data engineering \textit{Data V1}--\textit{Proc 7d}, material-balanced CV, \textit{wm\_lab}, \textit{SMDP} trainer), Hoang Duc Nhuan (offline RL \textit{Wave 2b--7b}, \textit{Crown v4}, \textit{CleanV3}/\texttt{ood\_v4}, \textit{TwoNodeDispatchPolicy} upgrades, $144$-container LOO, dual-track probing), and Nguyen Duy Phong (solver deepcopy patch, \textit{Crown v5--v7} with $70$\,W/person occupancy sensing, \textit{SMDP} diagnosis, $2^3$ factorial, $226$-container CRN audit). Builds on \textit{smart\_buildings} and patches (\textit{thinhngo-x}, \textit{Elias Shieh}, \textit{StnCsn}), public baselines (\textit{Daniel Wu}, \textit{jazivxt}, \textit{penguin069}), and \textit{HeatBalanceDispatchPolicy} (\textit{nmindui}). AI assistants helped prepare parallel scripts, syntax checks, and manuscript editing; all experimental designs, formulations, and log verifications were conducted by the authors.
+\end{ack}

@@ -328,8 +328,8 @@ def test_apex_v3_and_hierarchical_rl_nan_inf_and_speed(env_and_meta):
 
 
 def test_generated_notebooks_ast_metadata_zero_torch_and_extraction():
-    sub_nb_path = ROOT / "submit_nextgen_apex_inference_only.ipynb"
-    trn_nb_path = ROOT / "run_hierarchical_ppo_kaggle.ipynb"
+    sub_nb_path = ROOT / "notebooks" / "03_nextgen_and_smdp" / "submit_nextgen_apex_inference_only.ipynb"
+    trn_nb_path = ROOT / "notebooks" / "03_nextgen_and_smdp" / "run_hierarchical_ppo_kaggle.ipynb"
     assert sub_nb_path.exists() and trn_nb_path.exists()
 
     # 1. Verify standalone submission notebook

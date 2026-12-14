@@ -1,0 +1,35 @@
+\section{Introduction}
+\label{sec:intro}
+
+Commercial HVAC control must cut electricity, gas, and carbon costs while keeping occupants comfortable without site-specific retraining~\citep{goldfeder2024sbsim,ashrae2021}. Large buildings group $23$--$139$ variable-air-volume (VAV) rooms under $1$--$3$ shared air-handling units (AHUs), coupling warm interior rooms and cold perimeter zones through common supply ducts. Although energy and carbon account for over $97\%$ of stable operating cost, comfort penalties grow quadratically beyond $5.0$\,K violations, so a few neglected corner rooms can erase a week of energy savings. Two hidden plant properties compound this difficulty: occupancy sensors arrive with a one-step delay, and building metadata omits whether heating comes from a slow-cooling tank boiler or a fast-dropping air-source heat pump (ASHP).
+
+In this regime, direct offline RL and neural World Models struggle to match analytical physics controllers over $30$-day deployments~\citep{wang2024offline}. High-dimensional hybrid actions cause $Q$-extrapolation failures, spatial zone pooling masks cold corners, and $7$-day tuning often exploits initial filter transients that reverse in Weeks 2--4. We test one central thesis: \textbf{compact online thermal estimation paired with joint physical dispatch provides stronger $30$-day zero-shot generalization than our evaluated RL and World Model pipelines, while counterfactual probing serves best as a diagnostic lens to uncover physical bottlenecks.} Specifically, we address four research questions:
+\begin{itemize}
+  \item \textbf{RQ1 (Single-node adaptation):} How much do sensor-delay alignment and seasonal preheating improve long-horizon efficiency on single-node grey-box controllers?
+  \item \textbf{RQ2 (Two-node dispatch):} How effectively does pairing structural thermal mass with a joint $504$-point grid (extending a public two-node framework) overcome single-node bottlenecks and corner-zone underheating?
+  \item \textbf{RQ3 (Limits of tested RL and World Models):} Why do our evaluated RL, SMDP, and World Model pipelines fail or reverse over $30$ days, and how do counterfactual probing and zero-leakage procedural data expose physical constraints?
+  \item \textbf{RQ4 (Long-horizon verification):} Which CRN and dataset-auditing protocols reliably catch $7$-to-$30$-day reversals without dev-set overfitting?
+\end{itemize}
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[
+    node distance=0.6cm and 0.9cm,
+    box/.style={draw, rounded corners=2pt, align=center, font=\scriptsize, inner sep=4.5pt, minimum width=3.1cm, minimum height=0.95cm},
+    arr/.style={-{Stealth[length=2mm]}, semithick}
+  ]
+    \node[box] (env) {\textbf{Smart Buildings Env}\\Delayed sensors, many rooms\\Hidden Boiler vs.\ ASHP};
+    \node[box, above right=0.35cm and 0.9cm of env] (phys) {\textbf{Analytical Physics Track}\\1-Node Grey-Box $\to$\\2-Node Joint 3D Grid};
+    \node[box, below right=0.35cm and 0.9cm of env] (ml) {\textbf{Learning \& Data Track}\\RL/WM Failure Audit\\+ Zero-Leakage Data};
+    \node[box, right=5.1cm of env] (eval) {\textbf{30-Day CRN Audit}\\Balanced Dev + Unseen OOD\\+ Provenance Verification};
+    \draw[arr] (env.east) -- ++(0.35,0) |- (phys.west);
+    \draw[arr] (env.east) -- ++(0.35,0) |- (ml.west);
+    \draw[arr, dashed] (ml.north) -- node[midway, fill=white, font=\scriptsize, align=center, inner sep=1.5pt] {Probing informs\\plant limits} (phys.south);
+    \draw[arr] (phys.east) -| ([xshift=-0.35cm]eval.west) -- (eval.west);
+    \draw[arr] (ml.east) -| ([xshift=-0.35cm]eval.west) -- (eval.west);
+  \end{tikzpicture}
+  \caption{Dual-track workflow linking analytical physics controllers with counterfactual learning diagnostics.}
+  \label{fig:overview}
+\end{figure}
+
+Figure~\ref{fig:overview} summarizes our dual-track workflow. Our contributions are fourfold: (1) a lag-aligned single-node grey-box controller (\textit{Crown} and \textit{CleanV3}) verified by a $2^3$ factorial $30$-day ablation; (2) six physical-economic upgrades over a public two-node dispatch frame (\textit{TwoNodeDispatchPolicy}, $0.00931$ LB) with $144$-container leave-one-out verification; (3) root-cause diagnosis of RL/SMDP/World Model limits (including base-distribution shift and inter-phase thermal debt) alongside \textit{ThermalResidualResNet}, $24$-step history AWR, and a four-gate multi-behavior dataset (\textit{Proc 7d}, $10.13$M samples; Appendix~\ref{app:rl_wm_details}); and (4) a deterministic CRN, material-balanced CV, and parameter-provenance protocol.

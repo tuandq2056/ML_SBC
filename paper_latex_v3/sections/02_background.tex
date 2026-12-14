@@ -1,0 +1,42 @@
+\section{Background and problem formulation}
+\label{sec:background}
+
+\subsection{Problem formulation and physical constraints}
+\label{sec:formulation}
+
+Each building episode runs in discrete $\Delta t = 300$\,s steps over $7$ days ($2{,}016$ steps) or $30$ days ($8{,}640$ steps) with $K \in \{1, 2, 3\}$ AHUs and $V \in [23, 139]$ VAV zones~\citep{goldfeder2024sbsim}. At each step $t$, the hybrid action exceeds $150$ dimensions: binary AHU/pump switches plus continuous setpoints for AHU static pressure, supply air temperature (SAT), recirculation ratio, hot-water temperature, pump differential pressure, zone dampers, and reheat valves. Four upstream patches enforce boiler energy conservation (\texttt{Boiler(energy\_balance=True)}), small-chamber filtering ($<20\,\mathrm{m}^2$), occupancy ID alignment, and flow-weighted return mixing. For AHU $k$ serving zone set $\mathcal{Z}_k$, supply temperature $T_{\mathrm{sup},k,t}$ and mixed air $T_{\mathrm{mix},k,t}$ satisfy:
+\begin{equation}
+  T_{\mathrm{sup},k,t} = \min\big(T_{\mathrm{mix},k,t},\; T_{\mathrm{sup,sp},k,t}\big), \quad
+  T_{\mathrm{mix},k,t} = u_{\mathrm{rec},k,t}\,\frac{\sum_{z \in \mathcal{Z}_k}\dot{m}_{z,t}T_{z,t}}{\sum_{z \in \mathcal{Z}_k}\dot{m}_{z,t}} + (1 - u_{\mathrm{rec},k,t})\,T_{\mathrm{out},t}.
+  \label{eq:ahu_mixing}
+\end{equation}
+Because an AHU can only cool below $T_{\mathrm{mix},k,t}$, local VAV reheat coils must supply all heating whenever $T_{\mathrm{hw},t} > T_{\mathrm{sup},k,t}$. The per-step reward $r_t \le 0$ weights comfort, energy, and carbon:
+\begin{equation}
+  r_t = -\Big(0.6\,\mathcal{L}_{\mathrm{cmf},t} + 0.2\,\mathcal{L}_{\mathrm{eng},t} + 0.2\,\mathcal{L}_{\mathrm{carb},t}\Big),
+  \label{eq:reward}
+\end{equation}
+where $\mathcal{L}_{\mathrm{cmf},t}$ grows linearly up to $5.0$\,K and quadratically beyond $5.0$\,K, while electricity follows a time-of-use (TOU) tariff ($1.000$--$2.455\times$). Three hidden dynamics challenge zero-shot control: one-step occupancy delay (\texttt{observation\_delay = 1}), undisclosed heating plant type (slow tank boiler $\alpha_{\mathrm{loss}} \approx 0.997$/step vs.\ fast-dropping ASHP $\Delta T_{\mathrm{hw}} < -0.55$\,K/step), and slow structural thermal inertia causing $7$-day tuning to reverse over $30$ days. Throughout, episodic reward $R_{\mathrm{ep}} = \sum_t r_t \le 0$ is maximized ($\Delta R_{\mathrm{ep}} > 0$) while normalized step cost $J > 0$ is minimized ($\Delta J_{\mathrm{gain}} = J_{\mathrm{ref}} - J_{\mathrm{cand}} > 0$).
+
+\subsection{Related work and competition baselines}
+\label{sec:related}
+
+Grey-box 2R2C models paired with model predictive control (MPC) and ASHRAE sequences track multi-room thermal dynamics with few parameters~\citep{bacher2011identifying,drgona2020mpc,ashrae2021}, but decoupled pressure selection inflates fan power across mild zones. Offline RL methods (IQL~\citep{kostrikov2022iql}, AWR~\citep{peng2019awr}, TD3+BC~\citep{fujimoto2021td3bc}), permutation-invariant \textit{DeepSets}~\citep{zaheer2017deepsets}, spline warps~\citep{durkan2019nsf}, temporal smoothing~\citep{mysore2021caps}, probabilistic shielding~\citep{galesloot2026shield}, actor normalization fixes~\citep{ma2026dawn}, SMDP options~\citep{sutton1999smdp,schulman2017ppo,xue2025madrl}, and differentiable MPC/world models~\citep{chen2019gnurl,yu2020mopo,voelcker2022vagram,wang2024offline} have been proposed, yet long-horizon OOD generalization remains sensitive to data coverage and state pooling. Table~\ref{tab:baselines} summarizes the competition baselines and our analytical tracks.
+
+\begin{table}[t]
+  \caption{Public baselines and physical controllers in this study. Public LB costs are external single-run snapshots; controlled comparisons use 30-day CRN suites in Section~\ref{sec:results}.}
+  \label{tab:baselines}
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{p{2.6cm}p{2.2cm}p{2.8cm}p{3.4cm}c}
+    \toprule
+    Controller & Provenance & Thermal observer & AHU / plant dispatch & Public LB ($\downarrow$) \\
+    \midrule
+    \textit{Starter / EmptyDay} & Public baselines & Static / unaligned & Fixed pressure; $1.5$\,h cutoff & $\sim 0.01000$ \\
+    \textit{Crown v6} & Team (1-node) & 1-node RLS + thermal OccSense & Single $p_{\mathrm{exact}}$; 5-step MPC & $0.00958$ \\
+    \textit{CleanV3}$\times$\textit{Crown} & Team (1-node) & 1-node + flow return & Single $p_{\mathrm{exact}}$; $-5^\circ\mathrm{C}$ preheat & $0.00957$ \\
+    \textit{HeatBalanceDispatch} & Public (\textit{nmindui}) & 2-node NLMS (air + mass) & Joint 3D grid $(P \times \mathrm{SAT} \times u_{\mathrm{rec}})$ & $0.00953$ \\
+    \textit{TwoNodeDispatchPolicy} & Public + 6 upgrades & Lag-aligned 2-node + $1\dots 6$ occ. & $504$-pt 3D grid + TOU/ASHP/$q_{90}$ & \textbf{0.00931} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
