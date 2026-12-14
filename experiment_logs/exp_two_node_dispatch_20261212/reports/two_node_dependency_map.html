@@ -1,0 +1,820 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Bản đồ phụ thuộc 7 cột (Kéo thả & Chi tiết công thức) - TwoNodeDispatchPolicy</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #f8fafc;
+    color: #0f172a;
+    padding: 16px 20px 36px;
+  }
+  .header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .header h1 { font-size: 18px; font-weight: 700; }
+  .header p { font-size: 13px; color: #475569; margin-top: 2px; }
+  .controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  button {
+    padding: 7px 12px;
+    border-radius: 8px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    color: #1e293b;
+  }
+  button:hover { background: #f1f5f9; }
+  button.active { background: #0f172a; color: #ffffff; border-color: #0f172a; }
+
+  .board-wrap {
+    position: relative;
+    overflow: auto;
+    max-height: 70vh;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    padding: 18px 18px 56px;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+  }
+  .board {
+    position: relative;
+    display: grid;
+    grid-template-columns: 180px repeat(4, minmax(200px, 1fr)) minmax(200px, 1fr) 175px;
+    gap: 32px;
+    min-width: 1480px;
+    align-items: start;
+  }
+  svg#edges {
+    position: absolute;
+    top: 0; left: 0;
+    pointer-events: none;
+    z-index: 1;
+  }
+  .col {
+    position: relative;
+    border-radius: 12px;
+    padding: 10px;
+    background: transparent;
+    border: 2.5px solid #cbd5e1;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .col.blue { border-color: #0ea5e9; background: transparent; }
+  .col.orange { border-color: #f97316; background: transparent; }
+  .col.green { border-color: #22c55e; background: transparent; }
+
+  .col-title {
+    font-size: 12px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba(15, 23, 42, 0.1);
+    text-align: center;
+    user-select: none;
+  }
+  .blue .col-title { color: #0369a1; }
+  .orange .col-title { color: #c2410c; }
+  .green .col-title { color: #15803d; }
+
+  .node {
+    position: relative;
+    z-index: 5;
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    background: #ffffff;
+    border: 1.5px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 8px 9px;
+    cursor: pointer;
+    user-select: none;
+    transition: box-shadow 0.12s, opacity 0.12s, border-color 0.12s;
+  }
+  .node:hover { box-shadow: 0 4px 10px rgba(15, 23, 42, 0.08); }
+  .node.dragging { opacity: 0.5; border-style: dashed; border-color: #0f172a; }
+  .drag-handle {
+    cursor: grab;
+    color: #94a3b8;
+    font-size: 13px;
+    line-height: 1.2;
+    padding: 1px 2px;
+  }
+  .drag-handle:active { cursor: grabbing; }
+  .node-body { flex: 1; min-width: 0; }
+  .node-name {
+    font-size: 12px;
+    font-weight: 700;
+    color: #0f172a;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    word-break: break-word;
+  }
+  .node-sub { font-size: 11px; color: #475569; margin-top: 2px; line-height: 1.3; }
+
+  .node.dim { opacity: 0.25; }
+  .node.selected { border-color: #0f172a; box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.22); }
+  .node.in-rel { border-color: #2563eb; background: #eff6ff; }
+  .node.out-rel { border-color: #16a34a; background: #f0fdf4; }
+
+  .detail-bar {
+    margin-top: 14px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 16px 18px;
+    font-size: 13.5px;
+    line-height: 1.55;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+  }
+  .detail-title {
+    font-size: 16px;
+    font-weight: 800;
+    color: #0f172a;
+    margin-bottom: 10px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .detail-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+  .detail-card {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .detail-card h3 {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: #334155;
+    margin-bottom: 5px;
+  }
+  .formula-box {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    background: #0f172a;
+    color: #e2e8f0;
+    padding: 8px 10px;
+    border-radius: 6px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    line-height: 1.45;
+  }
+  .pill {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .pill-in { background: #dbeafe; color: #1d4ed8; }
+  .pill-out { background: #dcfce7; color: #15803d; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div>
+    <h1>Bản đồ phụ thuộc 7 cột: TwoNodeDispatchPolicy (0.00931)</h1>
+    <p>Bấm hoặc di chuột vào ô để xem 3 mục chi tiết (Mục đích, Cách chạy trong code, Công thức). Kéo thả biểu tượng ⋮⋮ để xếp lại thứ tự lên xuống trong từng cột.</p>
+  </div>
+  <div class="controls">
+    <label style="font-size:12px;font-weight:600;display:flex;align-items:center;gap:6px;">
+      Giãn dọc ô:
+      <input type="range" id="gapY" min="6" max="54" value="12" style="width:95px;cursor:pointer;" />
+    </label>
+    <label style="font-size:12px;font-weight:600;display:flex;align-items:center;gap:6px;">
+      Giãn khung:
+      <input type="range" id="gapX" min="16" max="80" value="32" style="width:95px;cursor:pointer;" />
+    </label>
+    <button id="toggleAll">Hiện tất cả đường nối</button>
+    <button id="clearSel">Bỏ chọn</button>
+    <button id="resetOrder">Reset vị trí ô</button>
+  </div>
+</div>
+
+<div class="board-wrap" id="boardWrap">
+  <svg id="edges"></svg>
+  <div class="board" id="board">
+    <!-- Cột 1: INPUT -->
+    <div class="col blue" data-col="c1">
+      <div class="col-title">1. Input (Đề bài)</div>
+      <div class="node" draggable="true" data-id="reading">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">reading / est</div><div class="node-sub">Nhiệt độ phòng (K)</div></div>
+      </div>
+      <div class="node" draggable="true" data-id="count">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">count</div><div class="node-sub">Tổng số người cả tòa</div></div>
+      </div>
+      <div class="node" draggable="true" data-id="clock">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">now, soon, hr, day</div><div class="node-sub">Lịch & đồng hồ</div></div>
+      </div>
+      <div class="node" draggable="true" data-id="env">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">outside, water, max_flow</div><div class="node-sub">Khí, nước & gió max</div></div>
+      </div>
+      <div class="node" draggable="true" data-id="geom">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">area & comfort_band</div><div class="node-sub">Diện tích & dải chuẩn</div></div>
+      </div>
+    </div>
+
+    <!-- Cột 2: PHẦN 1 -->
+    <div class="col orange" data-col="c2">
+      <div class="col-title">2. Phần 1 (_observe)</div>
+      <div class="node" draggable="true" data-id="mass">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">self.mass & coupling</div><div class="node-sub">Nút tường (EMA 0.025)</div></div>
+      </div>
+      <div class="node" draggable="true" data-id="err">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">_step_model -> err</div><div class="node-sub">Dự đoán & sai số (K)</div></div>
+      </div>
+      <div class="node" draggable="true" data-id="stiff">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">stiff & sensitivity</div><div class="node-sub">Quy đổi K <-> Watt</div></div>
+      </div>
+      <div class="node" draggable="true" data-id="noise">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">self.noise</div><div class="node-sub">Độ dao động sai số</div></div>
+      </div>
+      <div class="node" draggable="true" data-id="load">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">load & mode_step</div><div class="node-sub">Tải nền & nhảy ca</div></div>
+      </div>
+      <div class="node" draggable="true" data-id="gain">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">self.gain (NLMS)</div><div class="node-sub">Độ nhạy nhiệt (K/W)</div></div>
+      </div>
+    </div>
+
+    <!-- Cột 3: PHẦN 2 -->
+    <div class="col orange" data-col="c3">
+      <div class="col-title">3. Phần 2 (_sense)</div>
+      <div class="node" draggable="true" data-id="moved">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">prev - older -> moved</div><div class="node-sub">Khớp pha trễ 1 nhịp</div></div>
+      </div>
+      <div class="node" draggable="true" data-id="surprise">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">surprise & lọc MAD</div><div class="node-sub">Trừ median, 6.5*spread, 2.4*runner</div></div>
+      </div>
+      <div class="node" draggable="true" data-id="samples">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">self.samples</div><div class="node-sub">Kho chuẩn 1 người (<= 400)</div></div>
+      </div>
+      <div class="node" draggable="true" data-id="released">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">day_off & released</div><div class="node-sub">Cờ phòng trống & ngày nghỉ</div></div>
+      </div>
+    </div>
+
+    <!-- Cột 4: PHẦN 3 -->
+    <div class="col orange" data-col="c4">
+      <div class="col-title">4. Phần 3 (_targets)</div>
+      <div class="node" draggable="true" data-id="margin">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">margin -> c_lo, c_hi</div><div class="node-sub">Thu hẹp lề an toàn</div></div>
+      </div>
+      <div class="node" draggable="true" data-id="lead_scale">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">q90 late -> lead_scale</div><div class="node-sub">Học giờ dậy sớm</div></div>
+      </div>
+      <div class="node" draggable="true" data-id="preheat">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">q90 gap -> lead, steps_left</div><div class="node-sub">Đường dốc sưởi sớm</div></div>
+      </div>
+      <div class="node" draggable="true" data-id="targets_out">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">low, high, engaged</div><div class="node-sub">Chỉ tiêu giao Phần 4</div></div>
+      </div>
+    </div>
+
+    <!-- Cột 5: PHẦN 4 -->
+    <div class="col orange" data-col="c5">
+      <div class="col-title">5. Phần 4 (_eval_dispatch)</div>
+      <div class="node" draggable="true" data-id="check_off">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">floating & check_off</div><div class="node-sub">Thả trôi nếu không phạt</div></div>
+      </div>
+      <div class="node" draggable="true" data-id="need_lh">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">need_lo & need_hi</div><div class="node-sub">Công suất Watt cần giữ biên</div></div>
+      </div>
+      <div class="node" draggable="true" data-id="grid_cond">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">504 tổ hợp -> cond, coil</div><div class="node-sub">3 chế độ: heat / cool / least</div></div>
+      </div>
+      <div class="node" draggable="true" data-id="after_pen">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">after -> phạt (x34000)</div><div class="node-sub">Dự đoán & quy độ lệch ra Watt</div></div>
+      </div>
+      <div class="node" draggable="true" data-id="cost_pick">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">e_weight, fan, chiller -> argmin</div><div class="node-sub">Cộng 5 khoản phí & chọn AHU</div></div>
+      </div>
+    </div>
+
+    <!-- Cột 6: PHẦN 5 -->
+    <div class="col green" data-col="c6">
+      <div class="col-title">6. Phần 5 (Nước nóng)</div>
+      <div class="node" draggable="true" data-id="ashp">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">Vote is_ashp vs Tank</div><div class="node-sub">Bơm nhiệt điện vs Lò gas</div></div>
+      </div>
+      <div class="node" draggable="true" data-id="pump_valve">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">pump_bar & valve</div><div class="node-sub">Áp suất bơm & van phòng</div></div>
+      </div>
+      <div class="node" draggable="true" data-id="target_w">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">target_w & cold_pre</div><div class="node-sub">4 mức nhiệt nước (310..349.5K)</div></div>
+      </div>
+      <div class="node" draggable="true" data-id="delivered">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">delivered</div><div class="node-sub">Nhiệt thật (kẹp 20bar, 308.15K)</div></div>
+      </div>
+    </div>
+
+    <!-- Cột 7: OUTPUT -->
+    <div class="col green" data-col="c7">
+      <div class="col-title">7. Output</div>
+      <div class="node" draggable="true" data-id="action">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">Action [-1, 1]</div><div class="node-sub">Gửi môi trường Gym</div></div>
+      </div>
+      <div class="node" draggable="true" data-id="applied">
+        <span class="drag-handle" title="Kéo lên xuống">⋮⋮</span>
+        <div class="node-body"><div class="node-name">self.applied</div><div class="node-sub">Sổ lưu 4 bước (trễ 1 nhịp)</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="detail-bar" id="detailBar">
+  Bấm hoặc di chuột vào một ô bất kỳ trên sơ đồ để xem 3 mục chi tiết: Mục đích, Làm gì trong code, và Công thức tính toán.
+</div>
+
+<script>
+const INFO = {
+  reading: {
+    title: "reading / est (Nhiệt độ phòng hiện tại)",
+    purpose: "Cung cấp trạng thái nhiệt độ không khí thực tế ở từng phòng tại bước hiện tại t.",
+    code: "Đọc từ obs tại self.temp_indices (fallback từ _safe_temps nếu thiếu cảm biến). Là đầu vào trực tiếp cho _observe, _targets và _eval_dispatch.",
+    formula: "est = np.array([obs[idx] ...])  # đơn vị Kelvin (K)"
+  },
+  count: {
+    title: "count (Tổng số người cả tòa)",
+    purpose: "Cho biết hiện có tổng cộng bao nhiêu người trong toàn bộ tòa nhà (nhưng không cho biết họ ở phòng nào).",
+    code: "Đọc từ obs[self.count_idx]. Phần 2 dùng để tính số người vừa vào/ra (prev - older); Phần 3 dùng để kiểm tra occ_ok và tòa nghỉ hẳn (empty).",
+    formula: "count = float(obs[self.count_idx])  # số nguyên >= 0"
+  },
+  clock: {
+    title: "now, soon, hr, day (Lịch & đồng hồ)",
+    purpose: "Xác định đang trong giờ làm việc, sắp tới giờ làm việc hay ban đêm/cuối tuần, đồng thời tra biểu giá điện theo giờ.",
+    code: "Đọc từ now_idx, soon_idx và timestamp của obs (_clock). Truyền vào _targets tính wait, _eval_dispatch tính e_weight, và Phần 5 tính cold_pre.",
+    formula: "now = (obs[now_idx] > 0.5)\nelapsed = (hr - start_hour) % 24.0\nwait = _hours_to_start(hr, day, soon)"
+  },
+  env: {
+    title: "outside, water, max_flow (Môi trường & gió)",
+    purpose: "Cung cấp điều kiện biên bên ngoài: gió trời lạnh/nóng bao nhiêu, nước nóng trong ống đang bao nhiêu độ, và công suất gió tối đa của từng phòng.",
+    code: "outside_ahu dùng tính gió trộn mixed; water_obs dùng tính độ mở van và bỏ phiếu is_ashp; max_flow dùng tính lưu lượng gió tối đa full.",
+    formula: "oat_mean = mean(outside_ahu)\nwater_obs = _decode_scalar(obs[water_obs_idx])"
+  },
+  geom: {
+    title: "area & comfort_band (Diện tích & dải nhiệt chuẩn)",
+    purpose: "Cung cấp kích thước vật lý từng phòng để khởi tạo mô hình 2 nút và dải nhiệt độ không bị phạt comfort của đề bài.",
+    code: "area tính từ tọa độ bản đồ phòng (_geometry_areas). Dùng một lần ở __init__/reset để đặt gain0, coupling, mode_step ban đầu; comfort_band dùng ở Phần 3.",
+    formula: "gain0 = 300.0 / (3800.0 * area)\ncoupling = 11.5 * area\nmode_step0 = 7.0 * area"
+  },
+  mass: {
+    title: "self.mass & self.coupling (Nút thứ 2: Tường & nội thất)",
+    purpose: "Bù cho việc đề bài không có cảm biến đo nhiệt độ tường/sàn. Tường tích nhiệt và nhả nhiệt chậm hơn không khí nhiều.",
+    code: "Khởi tạo bằng reading đầu tiên. Mỗi bước ở _observe được cập nhật chậm theo EMA với mass_rate = 0.025, rồi truyền vào _step_model và _eval_dispatch.",
+    formula: "self.mass = self.mass + 0.025 * (reading - self.mass)\ncoupling = 11.5 * area"
+  },
+  err: {
+    title: "_step_model -> err (Dự đoán 2 nút & Sai số innovation)",
+    purpose: "Kiểm tra xem bộ trọng số hiện tại dự đoán nhiệt độ sau 5 phút lệch bao nhiêu so với cảm biến thật, làm tín hiệu gốc cho mọi phần học online.",
+    code: "Ở _observe, lôi lệnh trễ 1 nhịp applied[-2] và nhiệt độ cũ self.seen ra chạy lại _step_model thành pred, rồi lấy err = clip(reading - pred, -3, 3).",
+    formula: "pred = (seen + gain*(coil + cond*sup + coupling*mass_snap + tot)) / (1 + gain*(cond + coupling))\nerr = np.clip(reading - pred, -3.0, 3.0)"
+  },
+  stiff: {
+    title: "stiff & self.sensitivity (Quy đổi độ K <-> Watt)",
+    purpose: "Đổi qua lại giữa 'sai số bao nhiêu độ K' và 'thiếu/thừa bao nhiêu Watt nhiệt' để cập nhật tải nền và nhận diện người.",
+    code: "stiff dùng trong _observe để nhân với err cập nhật load/mode_step; sensitivity = 1/stiff dùng trong _sense để đổi 70 W của 1 người ra độ tăng nhiệt.",
+    formula: "stiff = (1.0 + gain*(cond + coupling)) / max(gain, 1e-12)  # [W/K]\nsensitivity = 1.0 / stiff  # [K/W]"
+  },
+  noise: {
+    title: "self.noise (Độ dao động sai số trung bình)",
+    purpose: "Theo dõi xem phòng nào thường xuyên dự đoán hay bị lệch (nhiễu cao) để Phần 3 bóp lề an toàn rộng hơn cho riêng phòng đó.",
+    code: "Cập nhật mỗi bước trong _observe bằng EMA hệ số 0.05 trên |err| (kẹp tối đa 1.0 K).",
+    formula: "self.noise = 0.95 * self.noise + 0.05 * np.minimum(np.abs(err), 1.0)"
+  },
+  load: {
+    title: "self.load & self.mode_step (Tải nền & bước nhảy ca)",
+    purpose: "Tách riêng nhiệt tự nhiên biến đổi từ từ (nắng, thời tiết -> load) với cú nhảy đột ngột lúc vào/tan ca (đèn, máy tính, người -> mode_step).",
+    code: "Trong _observe: nếu bước [-3] và [-2] vừa đổi trạng thái now_flag (changed == True) thì sửa mode_step; ngược lại sửa load.",
+    formula: "tot = load + (mode_step if md else 0)\nchanged: mode_step = clip(mode_step + 0.5 * sign * err * stiff, 0, 40*area)\nelse:    load = load + 0.78 * err * stiff"
+  },
+  gain: {
+    title: "self.gain (Độ nhạy nhiệt - NLMS)",
+    purpose: "Học độ nhạy riêng của từng phòng (bơm 1 W làm phòng tăng mấy độ K) vì phòng trần cao/thấp, kín/hở khác nhau so với gain0 ban đầu.",
+    code: "Cập nhật chậm (gain_rate = 0.042) bằng NLMS trong _observe, chia (drive^2 + 400^2) để hãm phanh khi drive quá nhỏ hoặc quá lớn.",
+    formula: "drive = coil + cond*(sup - pred) + coupling*(mass_snap - pred) + tot\ngain = clip(gain + 0.042 * err * (1 + gain*(cond+coupling)) * drive / (drive^2 + 400^2), 0.35*gain0, 3.0*gain0)"
+  },
+  moved: {
+    title: "prev - older -> moved (Lùi 1 nhịp khớp pha)",
+    purpose: "Đo số người vừa vào hoặc vừa rời tòa nhà ở đúng khoảng thời gian tương ứng với sai số nhiệt err (trễ 1 nhịp).",
+    code: "Ở _sense: dịch chuyển prev_count và older_count, lấy change = prev - older, moved = round(|change|). Đồng thời reset đầu ngày khi older == 0 and prev > 0.",
+    formula: "change = prev - older  # >0: người vào, <0: người ra\nmoved = int(round(abs(change)))"
+  },
+  surprise: {
+    title: "surprise & lọc MAD (Khử nhiễu chung)",
+    purpose: "Tách riêng biến động nhiệt do người bước vào/ra khỏi nhiễu thời tiết chung (nắng/mây) và nhiễu riêng của từng máy AHU.",
+    code: "Quy đổi err sang đơn vị 'số người 70 W', trừ median cả tòa rồi trừ median từng cụm AHU (>= 4 phòng). Chỉ nhận học khi vượt ngưỡng MAD cực khắt khe.",
+    formula: "raw = copysign(1, change) * err / (70 * sensitivity)\nsurprise = raw - median(raw)  # rồi trừ tiếp median nhóm AHU\nspread = 1.4826 * median(|surprise|)\nĐiều kiện học: 0.30 < kth < 3.0, kth > 6.5*spread, kth > 2.4*max(runner, 0)"
+  },
+  samples: {
+    title: "self.samples (Kho mẫu chuẩn 1 người)",
+    purpose: "Không tin mù quáng lý thuyết 70 W/người, mà tự đo xem ở tòa nhà này 1 người thật gây ra bao nhiêu độ bất ngờ.",
+    code: "Khi lọc MAD đạt chuẩn (chắc chắn mỗi phòng top chỉ có 1 người), lưu giá trị surprise vào list self.samples (tối đa 400 mẫu gần nhất).",
+    formula: "scale = max(median(self.samples), 1e-6)\n# Cần >= 5 mẫu mới bắt đầu suy luận phòng trống"
+  },
+  released: {
+    title: "self.day_off & self.released (Cờ phòng trống & ngày nghỉ)",
+    purpose: "Đánh dấu phòng nào đã về hết người (released = True) để Phần 3 nới nhiệt tiết kiệm điện, nhưng khóa lại vào ngày nghỉ lễ (day_off).",
+    code: "Khi change < 0 và chia people = surprise/scale khớp chặt đúng tổng moved, cộng dồn departures; chạm trần cap thì bật released[z] = True.",
+    formula: "people = surprise / scale\ncap = max(1, ceil(peak / n_zones))\nKhớp int(sum(credit)) == moved & departures+credit <= cap:\n  released |= (departures >= cap)"
+  },
+  margin: {
+    title: "margin -> c_lo, c_hi (Bóp lề an toàn)",
+    purpose: "Tạo vùng đệm phía trong comfort_band để tránh việc sai số dự báo nhỏ làm nhiệt độ trượt ra ngoài bị phạt nặng.",
+    code: "Tính ở đầu _targets dựa trên self.noise của từng phòng.",
+    formula: "margin = clip(0.015 + 1.40 * self.noise, 0.015, 0.38)\nc_lo = comfort_band[0] + margin\nc_hi = comfort_band[1] - margin"
+  },
+  lead_scale: {
+    title: "q90 late -> self.lead_scale (Tự học giờ dậy sớm)",
+    purpose: "Tự điều chỉnh cho ngày mai bật sưởi sớm hơn nếu sáng nay mở cửa vẫn bị lạnh, hoặc muộn lại chút nếu dư dả.",
+    code: "Trong 30 phút đầu giờ làm (elapsed < 0.5), lấy phân vị q90 độ hụt nhiệt. Nếu chưa thấy người vào (occ_ok=False) thì cất vào _pending_late đợi có người mới cập nhật.",
+    formula: "late = quantile(max(band[0]-est, est-band[1], 0), 0.90)\nup = 1.15 (nếu late > 0.35) | 0.95 (nếu < 0.08) | 1.0\nlead_scale = clip(lead_scale * up, 0.70, 2.00)"
+  },
+  preheat: {
+    title: "q90 gap -> lead & steps_left (Đường dốc sưởi sớm)",
+    purpose: "Ngoài giờ làm, quyết định đúng thời điểm cần thức dậy sưởi sớm và tăng nhiệt theo đường dốc đều đặn để không tốn điện đỉnh.",
+    code: "Tính wait tới giờ mở cửa và độ lệch q90 (gap). Nếu wait <= lead thì chia đều quãng thiếu cho steps_left (kịp ấm trước 15 phút = 3 bước).",
+    formula: "gap = quantile(max(c_lo-est, est-c_hi, 0), 0.90)\nlead = clip((0.16 + 0.11*gap) * lead_scale, 0.55, 6.50)\nsteps_left = max(1.0, wait * 12.0 - 3.0)\nlow = est + (c_lo - est) / steps_left"
+  },
+  targets_out: {
+    title: "low, high, engaged (Chỉ tiêu giao Phần 4)",
+    purpose: "Chốt dải nhiệt mục tiêu từng phòng và quyết định bước này có cần bật máy giữ nhiệt chặt (engaged) hay thả trôi.",
+    code: "Nếu ngoài giờ chưa tới lead, hoặc quá giờ mở cửa 15p mà count==0 (empty), trả engaged=False. Nếu đang làm việc, nới rộng [low, high] cho phòng released.",
+    formula: "Nếu released[z] & !day_off:\n  low[z]  = comfort_band[0] - 7.0\n  high[z] = comfort_band[1] + 10.5"
+  },
+  check_off: {
+    title: "floating & check_off (Kiểm tra tắt hẳn AHU)",
+    purpose: "Nếu tắt hẳn máy AHU mà phòng tự trôi vẫn nằm trong [low, high] thì tắt luôn cho 0 tốn đồng điện nào.",
+    code: "Tính nhiệt độ tự trôi floating khi cond=0, coil=0. Nếu cost_off <= 0 hoặc not engaged thì trả ngay phương án off.",
+    formula: "pull = load_tot + tie * mass_now\nfloating = (est + g * pull) / (1 + g * tie)\nmiss_off = max(low - floating, 0) + max(floating - high, 0)"
+  },
+  need_lh: {
+    title: "need_lo & need_hi (Công suất Watt cần thiết)",
+    purpose: "Tính trước công suất nhiệt tối thiểu để giữ phòng không tụt dưới low (need_lo) hoặc vượt trên high (need_hi).",
+    code: "Giải ngược phương trình _step_model ở đầu _eval_dispatch để bước sau quyết định chế độ sưởi (heat) hay làm mát (cool) cho từng phòng.",
+    formula: "need_lo = (low - est) / g + tie * low - pull\nneed_hi = (high - est) / g + tie * high - pull"
+  },
+  grid_cond: {
+    title: "504 tổ hợp -> cond & coil (Giải đóng cho từng phòng)",
+    purpose: "Với mỗi bộ cài đặt AHU (9 áp suất x 14 setpoint x 4 recirc = 504 bộ), tính ngay lượng gió và sưởi tối ưu cho từng phòng mà không cần lặp vòng for.",
+    code: "Tính mixed, supply = min(s, mixed), full/least. Phân 3 trường hợp: heat (mở g_heat + bật coil), cool (mở g_cool, coil=0), vừa vặn (giữ least, coil=0).",
+    formula: "mixed = r * t_ret + (1 - r) * outside\nsupply = min(s, mixed)\nfull = 1207.2 * max_flow * sqrt(p / 2000)\ncoil = clip(nl + g_heat*(lo - supply), 0, min(g_heat*(hot-supply), water_cap))"
+  },
+  after_pen: {
+    title: "after -> shape (x 34000 W/K) (Dự đoán & Phạt comfort)",
+    purpose: "Kiểm tra xem sau khi chọn cond, coil có phòng nào vẫn bị thiếu nhiệt không, rồi quy độ lệch K sang Watt gas để cộng vào tổng chi phí.",
+    code: "Thay cond, coil vừa tìm được vào công thức 2 nút ra after. Độ lệch <= 5 K phạt tuyến tính, > 5 K phạt thêm bậc 2, nhân với 34000.0.",
+    formula: "after = (est + g*(coil + cond*supply + pull)) / (1 + g*(cond + tie))\nmiss = max(lo - after, 0) + max(after - hi, 0)\npenalty = 34000.0 * sum(shape(miss))"
+  },
+  cost_pick: {
+    title: "e_weight, fan, chiller, pump_cost -> argmin(cost)",
+    purpose: "Quy đổi toàn bộ Điện (quạt, chiller, bơm), Gas (coil) và Phạt comfort về chung 1 đơn vị chi phí để chọn bộ AHU rẻ nhất.",
+    code: "Tính e_weight theo giờ + carbon, phân biệt is_ashp vs Boiler, cộng thêm pump_cost, lấy argmin(cost) (và so lại với cost_off).",
+    formula: "fan = (air/1207.2) * max(p, 200) / 0.90 * (2 - r)\nchiller = air * max(mixed - supply, 0) / 3.5\ncost = e_scale*(fan + chiller + ...) + fuel + pump_cost + penalty"
+  },
+  ashp: {
+    title: "Vote self.is_ashp vs Tank (Phân loại lò nước)",
+    purpose: "Vì đề bài giấu không cho biết tòa dùng Lò gas có bồn chứa hay Bơm nhiệt điện (ASHP), code tự đoán qua tốc độ đổi nhiệt của nước.",
+    code: "Khi lệnh nước đổi >= 3 K: nếu 5 phút sau nước nhảy sát lệnh (<= 0.6 K) -> vote ASHP; nếu nhích chậm (< 65%) -> vote Tank. >= 2 phiếu áp đảo thì chốt.",
+    formula: "|cmd_d| >= 3.0:\n  |water_obs - last_cmd| <= 0.6 -> _ashp_votes += 1\n  |obs_d| < 0.65*|cmd_d|       -> _tank_votes += 1"
+  },
+  pump_valve: {
+    title: "pump_bar & valve (Áp suất bơm & độ mở van)",
+    purpose: "Đặt áp suất bơm tổng đủ lớn cho phòng đòi nhiệt mạnh nhất, và mở van tỷ lệ cho từng phòng.",
+    code: "Tính want từ coil tổng hợp các AHU. Nếu có phòng cần sưởi (coil > 1 W) thì bật lò (discrete[-1]=1) và reset heat_clock; ngược lại tắt bơm.",
+    formula: "want = coil / (125.4 * max(water_obs - supply, 1.0))\npump_bar = clip(max(want)^2 * 1.03, 0, 20.0)\nvalve = clip(want / sqrt(pump_bar), 0, 1.0)"
+  },
+  target_w: {
+    title: "target_w & cold_pre (4 mức nhiệt nước nóng)",
+    purpose: "Giữ nước vừa đủ nóng lúc sưởi, hạ thấp lúc nghỉ/trời ấm để tiết kiệm, và boost lên 349.5 K khi quá tải hoặc trước sáng mùa đông buốt giá.",
+    code: "Mặc định 313.5 K (ấm >13C hạ 310 K). Nếu pump_bar > 9 bar thì boost 36 bước (349.5 K); nếu lò gas + OAT < -5C + sắp mở cửa (<=1.75h) thì bật cold_pre.",
+    formula: "warm_idle=310.0 | idle=313.5 | active=320.0 | boost=349.5 K\ncold_pre = (!is_ashp) & (oat_ema < 268.15) & (w_hrs <= 1.75) & (min(est) < band[0]-0.5)"
+  },
+  delivered: {
+    title: "delivered (Lượng nhiệt thực tế đã cấp)",
+    purpose: "Vì bơm kẹp tối đa 20 bar và gió thổi không được nóng quá 308.15 K (35 C), nhiệt thật vào phòng có thể nhỏ hơn coil mong muốn.",
+    code: "Tính lại nhiệt thật sự truyền vào phòng ở cuối get_action để ghi đúng sự thật vào self.applied cho Phần 1 học lại.",
+    formula: "delivered = min(\n  125.4 * sqrt(pump_bar) * valve * max(water_obs - supply, 0),\n  cond * max(308.15 - supply, 0)\n)"
+  },
+  action: {
+    title: "Action [-1, 1] (Xuất lệnh ra môi trường Gym)",
+    purpose: "Mã hóa toàn bộ quyết định (setpoint, pressure, recirc, damper, valve, pump_bar, target_w, discrete run) về chuẩn [-1, 1] của Gym.",
+    code: "Dùng _encode và _safe_action(continuous, discrete). Nếu có lỗi bất ngờ, trả lại last_action an toàn.",
+    formula: "action = {'continuous_action': clip(cont, -1, 1), 'discrete_action': disc}"
+  },
+  applied: {
+    title: "self.applied (Sổ lưu 4 bước gần nhất)",
+    purpose: "Khép kín vòng lặp học online: lưu lại chính xác những gì vừa làm ở bước t để bước t+2 (applied[-2]) Phần 1 lôi ra kiểm chứng.",
+    code: "deque(maxlen=4) ở cuối get_action lưu tuple 5 phần tử, phản hồi trễ 1 nhịp cho _observe.",
+    formula: "self.applied.append((conductance, supply, delivered, now_flag, mass_now.copy()))"
+  }
+};
+
+const EDGES = [
+  ["reading", "mass"], ["reading", "err"], ["reading", "lead_scale"], ["reading", "preheat"], ["reading", "check_off"], ["reading", "need_lh"], ["reading", "grid_cond"],
+  ["count", "moved"], ["count", "lead_scale"], ["count", "targets_out"],
+  ["clock", "lead_scale"], ["clock", "preheat"], ["clock", "targets_out"], ["clock", "cost_pick"], ["clock", "target_w"],
+  ["env", "grid_cond"], ["env", "cost_pick"], ["env", "ashp"], ["env", "pump_valve"], ["env", "target_w"],
+  ["geom", "gain"], ["geom", "mass"], ["geom", "load"], ["geom", "margin"],
+
+  ["mass", "err"], ["mass", "check_off"], ["mass", "need_lh"], ["mass", "delivered"],
+  ["err", "stiff"], ["err", "noise"], ["err", "load"], ["err", "gain"], ["err", "surprise"],
+  ["stiff", "load"], ["stiff", "surprise"],
+  ["load", "err"], ["load", "check_off"], ["load", "need_lh"], ["load", "grid_cond"],
+  ["gain", "err"], ["gain", "stiff"], ["gain", "check_off"], ["gain", "need_lh"], ["gain", "grid_cond"], ["gain", "after_pen"],
+  ["noise", "margin"],
+
+  ["moved", "surprise"], ["moved", "released"],
+  ["surprise", "samples"], ["surprise", "released"],
+  ["samples", "released"],
+  ["released", "targets_out"],
+
+  ["margin", "preheat"], ["margin", "targets_out"],
+  ["lead_scale", "preheat"],
+  ["preheat", "targets_out"],
+  ["targets_out", "check_off"], ["targets_out", "need_lh"], ["targets_out", "grid_cond"], ["targets_out", "after_pen"],
+
+  ["check_off", "grid_cond"],
+  ["need_lh", "grid_cond"],
+  ["grid_cond", "after_pen"], ["grid_cond", "cost_pick"],
+  ["after_pen", "cost_pick"],
+  ["cost_pick", "pump_valve"], ["cost_pick", "delivered"], ["cost_pick", "action"],
+
+  ["ashp", "cost_pick"], ["ashp", "target_w"],
+  ["pump_valve", "delivered"], ["pump_valve", "target_w"], ["pump_valve", "action"],
+  ["target_w", "action"],
+  ["delivered", "applied"],
+
+  ["applied", "err", true]
+];
+
+const wrap = document.getElementById("boardWrap");
+const svg = document.getElementById("edges");
+const detailBar = document.getElementById("detailBar");
+const toggleBtn = document.getElementById("toggleAll");
+const clearBtn = document.getElementById("clearSel");
+const resetBtn = document.getElementById("resetOrder");
+const gapYInput = document.getElementById("gapY");
+const gapXInput = document.getElementById("gapX");
+const boardEl = document.getElementById("board");
+
+const defaultOrder = {};
+document.querySelectorAll(".col").forEach(col => {
+  defaultOrder[col.dataset.col] = Array.from(col.querySelectorAll(".node")).map(n => n.dataset.id);
+});
+
+let showAll = false;
+let lockedId = null;
+let dragNode = null;
+
+function getNodes() { return Array.from(document.querySelectorAll(".node")); }
+function getNodeMap() { return Object.fromEntries(getNodes().map(n => [n.dataset.id, n])); }
+
+function ptRight(el, r) {
+  const b = el.getBoundingClientRect();
+  return [b.right - r.left + wrap.scrollLeft, b.top + b.height / 2 - r.top + wrap.scrollTop];
+}
+function ptLeft(el, r) {
+  const b = el.getBoundingClientRect();
+  return [b.left - r.left + wrap.scrollLeft, b.top + b.height / 2 - r.top + wrap.scrollTop];
+}
+function ptBottom(el, r) {
+  const b = el.getBoundingClientRect();
+  return [b.left + b.width / 2 - r.left + wrap.scrollLeft, b.bottom - r.top + wrap.scrollTop];
+}
+
+function drawEdges(activeId = null) {
+  const r = wrap.getBoundingClientRect();
+  const nodeMap = getNodeMap();
+  svg.setAttribute("width", wrap.scrollWidth);
+  svg.setAttribute("height", wrap.scrollHeight);
+  svg.innerHTML = "";
+
+  const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
+  defs.innerHTML = `
+    <marker id="arr-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#cbd5e1" />
+    </marker>
+    <marker id="arr-in" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb" />
+    </marker>
+    <marker id="arr-out" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#16a34a" />
+    </marker>`;
+  svg.appendChild(defs);
+
+  EDGES.forEach(([from, to, isFeedback]) => {
+    const a = nodeMap[from], b = nodeMap[to];
+    if (!a || !b) return;
+    const isIn = activeId && to === activeId;
+    const isOut = activeId && from === activeId;
+    if (!showAll && !isIn && !isOut) return;
+    if (activeId && !isIn && !isOut) return;
+
+    let d;
+    if (isFeedback) {
+      const [x1, y1] = ptBottom(a, r);
+      const [x2, y2] = ptBottom(b, r);
+      const yBot = wrap.scrollHeight - 16;
+      d = `M ${x1} ${y1} L ${x1} ${yBot} L ${x2} ${yBot} L ${x2} ${y2}`;
+    } else {
+      const [x1, y1] = ptRight(a, r);
+      const [x2, y2] = ptLeft(b, r);
+      const dx = Math.max(24, Math.abs(x2 - x1) * 0.45);
+      d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+    }
+
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", d);
+    path.setAttribute("fill", "none");
+    if (isFeedback) path.setAttribute("stroke-dasharray", "6 4");
+    if (isIn) {
+      path.setAttribute("stroke", "#2563eb");
+      path.setAttribute("stroke-width", "2.4");
+      path.setAttribute("marker-end", "url(#arr-in)");
+    } else if (isOut) {
+      path.setAttribute("stroke", "#16a34a");
+      path.setAttribute("stroke-width", "2.4");
+      path.setAttribute("marker-end", "url(#arr-out)");
+    } else {
+      path.setAttribute("stroke", "#cbd5e1");
+      path.setAttribute("stroke-width", "1.2");
+      path.setAttribute("marker-end", "url(#arr-muted)");
+    }
+    svg.appendChild(path);
+  });
+}
+
+function highlight(id) {
+  const nodes = getNodes();
+  const nodeMap = getNodeMap();
+  nodes.forEach(n => n.classList.remove("dim", "selected", "in-rel", "out-rel"));
+  if (!id || !INFO[id]) {
+    drawEdges(null);
+    detailBar.innerHTML = "Bấm hoặc di chuột vào một ô bất kỳ trên sơ đồ để xem 3 mục chi tiết: Mục đích, Làm gì trong code, và Công thức tính toán.";
+    return;
+  }
+  const ins = new Set(EDGES.filter(e => e[1] === id).map(e => e[0]));
+  const outs = new Set(EDGES.filter(e => e[0] === id).map(e => e[1]));
+  nodes.forEach(n => {
+    const nid = n.dataset.id;
+    if (nid === id) n.classList.add("selected");
+    else if (ins.has(nid)) n.classList.add("in-rel");
+    else if (outs.has(nid)) n.classList.add("out-rel");
+    else n.classList.add("dim");
+  });
+  drawEdges(id);
+
+  const info = INFO[id];
+  const inList = [...ins].map(k => nodeMap[k].querySelector(".node-name").textContent).join(", ") || "Không có";
+  const outList = [...outs].map(k => nodeMap[k].querySelector(".node-name").textContent).join(", ") || "Không có";
+
+  detailBar.innerHTML = `
+    <div class="detail-title">
+      <span>${info.title}</span>
+      <span class="pill pill-in">Nhận từ: ${inList}</span>
+      <span class="pill pill-out">Truyền sang: ${outList}</span>
+    </div>
+    <div class="detail-grid">
+      <div class="detail-card">
+        <h3>1. Mục đích</h3>
+        <div>${info.purpose}</div>
+      </div>
+      <div class="detail-card">
+        <h3>2. Làm gì trong code</h3>
+        <div>${info.code}</div>
+      </div>
+      <div class="detail-card">
+        <h3>3. Công thức tính toán</h3>
+        <div class="formula-box">${info.formula}</div>
+      </div>
+    </div>
+  `;
+}
+
+// Kéo lên xuống trong từng cột
+document.querySelectorAll(".col").forEach(col => {
+  col.addEventListener("dragover", e => {
+    if (!dragNode || dragNode.parentElement !== col) return;
+    e.preventDefault();
+    const afterEl = getDragAfterElement(col, e.clientY);
+    if (afterEl == null) col.appendChild(dragNode);
+    else col.insertBefore(dragNode, afterEl);
+    drawEdges(lockedId);
+  });
+});
+
+function getDragAfterElement(container, y) {
+  const draggableElements = [...container.querySelectorAll(".node:not(.dragging)")];
+  return draggableElements.reduce((closest, child) => {
+    const box = child.getBoundingClientRect();
+    const offset = y - box.top - box.height / 2;
+    if (offset < 0 && offset > closest.offset) return { offset, element: child };
+    else return closest;
+  }, { offset: Number.NEGATIVE_INFINITY }).element;
+}
+
+getNodes().forEach(n => {
+  n.addEventListener("mouseenter", () => { if (!lockedId && !dragNode) highlight(n.dataset.id); });
+  n.addEventListener("mouseleave", () => { if (!lockedId && !dragNode) highlight(null); });
+  n.addEventListener("click", () => {
+    lockedId = (lockedId === n.dataset.id) ? null : n.dataset.id;
+    highlight(lockedId);
+  });
+  n.addEventListener("dragstart", () => {
+    dragNode = n;
+    n.classList.add("dragging");
+  });
+  n.addEventListener("dragend", () => {
+    n.classList.remove("dragging");
+    dragNode = null;
+    drawEdges(lockedId);
+  });
+});
+
+toggleBtn.addEventListener("click", () => {
+  showAll = !showAll;
+  toggleBtn.classList.toggle("active", showAll);
+  drawEdges(lockedId);
+});
+
+clearBtn.addEventListener("click", () => {
+  lockedId = null;
+  highlight(null);
+});
+
+resetBtn.addEventListener("click", () => {
+  const nodeMap = getNodeMap();
+  document.querySelectorAll(".col").forEach(col => {
+    defaultOrder[col.dataset.col].forEach(id => {
+      if (nodeMap[id]) col.appendChild(nodeMap[id]);
+    });
+  });
+  drawEdges(lockedId);
+});
+
+gapYInput.addEventListener("input", () => {
+  document.querySelectorAll(".col").forEach(col => {
+    col.style.gap = gapYInput.value + "px";
+  });
+  drawEdges(lockedId);
+});
+
+gapXInput.addEventListener("input", () => {
+  boardEl.style.gap = gapXInput.value + "px";
+  drawEdges(lockedId);
+});
+
+window.addEventListener("resize", () => drawEdges(lockedId));
+drawEdges(null);
+</script>
+</body>
+</html>
