@@ -40,3 +40,83 @@ flowchart TD
 1. **V1 $\to$ V2:** Sửa cách gây nhiễu (*mỗi lần 1 nút + chạy cặp gốc/thử lấy chênh lệch*).
 2. **V2 $\to$ V3:** Sửa bệnh học vẹt tòa nhà (*đẻ thêm 12 tòa mới + dùng biến động thay biến tĩnh*).
 3. **V3 $\to$ Near-Optimal V3 $\to$ Proc 7d:** Đổi sang hướng **World Model theo từng phòng**, thay rung giật cục bằng **rung êm + tắt rung đêm + cô lập từng máy `AHU`**, sửa sạch lỗi sổ sách, và tách **100% không lộ đề** qua 4 cửa kiểm định.
+
+---
+
+## 4. Mã giả (Pseudocode) Cách Sinh Tòa Nhà & Thu Dữ Liệu Thủ Tục `Proc 7d` (`wm_lab/collect_sota_data.py`)
+
+Quy trình sinh `Proc 7d` (`10.13 triệu` mẫu, `80` tập) gồm **2 giai đoạn nối tiếp**: (A) Sinh kịch bản tòa nhà + thời tiết mới hoàn toàn không đụng tập Dev, và (B) Chạy thu thập đa hành vi có kích thích nhân quả từng cụm `AHU`.
+
+### Giai đoạn A: Sinh Tòa Nhà Thủ Tục & Ghép Thời Tiết Khắc Nghiệt (`prepare_procedural_scenarios`)
+
+```text
+THUẬT TOÁN 1: SINH KỊCH BẢN THỦ TỤC KHÔNG LỘ ĐỀ (Zero-Leakage Procedural UED)
+Đầu vào:
+  - n_buildings = 10        (số tòa nhà mới cần giữ lại)
+  - weathers_per_bldg = 2   (mỗi tòa ghép 2 dải thời tiết khác nhau -> 20 kịch bản)
+  - start_seed = 500        (dải seed tách biệt hoàn toàn khỏi tập Dev)
+  - max_zones = 90          (trần số phòng để kiểm soát bộ nhớ & thời gian mô phỏng)
+
+Bước 1 — Tách bể thời tiết chưa từng dùng (Zero Weather Overlap):
+  unused_weathers = Tất_cả_thời_tiết (48 file) \ Thời_tiết_đã_dùng_ở_Dev (30 file)  # Còn đúng 18 file
+  Xếp hàng ưu tiên (UED Curriculum — cố định, không ngẫu nhiên):
+    Đưa nhóm cực đoan (Fairbanks cực lạnh, Phoenix cực nóng, Minneapolis, Singapore) lên đầu danh sách `pool`.
+
+Bước 2 — Sinh dư hạt giống & vật liệu vỏ tòa nhà:
+  Tạo danh sách 50 hạt giống ứng viên: seeds = [500, 501, ..., 549]
+  Rút thông số vật liệu tường/sàn (độ dẫn nhiệt, mật độ, nhiệt dung) cố định theo mã băm SHA-256 của `seeds`.
+
+Bước 3 — Lọc qua 2 CỬA KIỂM ĐỊNH VẬT LÝ cho tới khi đủ 10 tòa hợp lệ:
+  kept_scenarios = []
+  Lặp qua từng cặp (seed, material):
+    Nếu đã đủ 10 tòa -> Dừng.
+    1. Sinh bản vẽ mặt bằng & cấu hình HVAC: cfg = build_config(seed, material)
+
+    2. [CỬA LỌC 1 — Chống nổ nhiệt phòng siêu hẹp]:
+       Kiểm tra diện tích sàn mọi phòng trong `cfg`:
+       Nếu có BẤT KỲ phòng nào < 20 m² -> LOẠI BỎ seed này, nhảy sang seed kế tiếp!
+       (Lý do: phòng hẹp < 20 m² có nhiệt dung quá bé, van sưởi thổi vào sẽ nổ nhiệt lên > 100°C như lỗi tòa 8 cũ).
+
+    3. [CỬA LỌC 2 — Kiểm soát ngân sách số phòng thực tế]:
+       Ghép tòa nhà với thời tiết đầu tiên trong `pool` -> biên dịch ra file `config.gin`.
+       Đếm số phòng thực tế `n_zones` sinh ra trong `config.gin`:
+       Nếu `n_zones > 90` -> XÓA file vừa sinh, LOẠI BỎ seed này!
+
+    4. Nếu vượt qua cả 2 cửa:
+       Giữ lại kịch bản thứ nhất, rồi ghép tiếp tòa nhà đó với thời tiết kế tiếp trong `pool`
+       cho đủ `weathers_per_bldg = 2` kịch bản / tòa.
+
+Trả về: 20 kịch bản (10 tòa mới x 2 thời tiết ngoài đề) -> Giao cắt với tập Dev = RỖNG (0%).
+```
+
+### Giai đoạn B: Thu Thập Đa Hành Vi + Kích Thích Từng Máy Lạnh Ban Ngày (`CoDAVaGraMWrapper`)
+
+```text
+THUẬT TOÁN 2: THU DỮ LIỆU ĐA HÀNH VI & KÍCH THÍCH NHÂN QUẢ ĐƠN AHU (Multi-Behavior CoDA)
+Với mỗi kịch bản trong 20 kịch bản mới sinh, chạy 4 lượt (tổng 80 episodes x 7 ngày = 2016 bước):
+  - 2 họ bộ điều khiển nền khác bản chất: `Crown v6` (vật lý tối ưu lưới) VÀ `PIDWaterReset` (phản hồi PID cổ điển)
+  - Mỗi bộ chạy 1 bản Gốc (Anchor, tắt nhiễu) và 1 bản Thăm dò (CoDA Explore) trên CÙNG hạt giống gió CRN từng bước.
+
+Tại mỗi bước 5 phút `st` của bản Thăm dò:
+  1. Lấy lệnh chuẩn từ bộ nền: act = base_policy.get_action(obs)
+  2. Phân loại khung giờ hiện tại `win_tag`:
+     - 0 (Ban đêm / Nghỉ): KHÔNG BƠM NHIỄU -> trả nguyên `act` gốc! (Tránh rác ban đêm & lệch ngày/đêm 90x)
+     - 1 (Sáng sớm trước giờ mở cửa) | 2 (Giờ làm ban ngày) | 3 (Buổi chiều sau 6.5 tiếng mở cửa - người về dần)
+
+  3. Cập nhật nhiễu mượt có nhớ Ornstein-Uhlenbeck (chu kỳ nhớ ~25 phút, tránh giật cục hỏng máy):
+     ou_noise = 0.80 * ou_noise_trước + sqrt(1 - 0.80²) * 0.06 * Normal(0, 1)
+
+  4. [CÔ LẬP NHÂN QUẢ CoDA — Mỗi 30 phút chỉ rung ĐÚNG 1 cụm máy lạnh AHU]:
+     target_ahu = (st // 6) mod Số_lượng_AHU
+     Chỉ bật mặt nạ cho phép nhiễu (`act_mask`) trên:
+       - 3 nút của riêng `target_ahu` (nhiệt gió cấp, áp suất quạt, tỷ lệ gió hồi)
+       - Các van gió & van sưởi của những phòng thuộc `target_ahu`
+       - (Thêm nút nhiệt độ nước nóng nếu đang ở khung 1 - khởi động sáng)
+     Các cụm AHU khác giữ nguyên 100% lệnh gốc -> Nhiệt phòng nào đổi là biết chắc do AHU đó (VIF_max = 1.585 < 2.0)!
+
+  5. Nếu đang ở khung 3 (Chiều vãn người): cộng thêm xu hướng giảm tải nhẹ (-0.04 van gió/áp suất, -0.05 van sưởi).
+  6. Với xác suất 65%, cộng `ou_noise + bias` vào các kênh trong `act_mask` (kẹp an toàn trong [-1, 1]);
+     xác suất lật thử công tắc bật/tắt của `target_ahu` cực nhỏ (1.5%, giữ 2 bước), tuyệt đối không tắt bừa bơm tổng.
+  7. Khóa hạt giống Numba CRN `1000 + st` rồi bước qua simulator, ghi lại đủ 27 biến trạng thái, 9 biến hành động,
+     công suất, phạt comfort đúng khóa `room_*` và ảnh trạng thái bước cuối cùng `ep_last_state`.
+```
